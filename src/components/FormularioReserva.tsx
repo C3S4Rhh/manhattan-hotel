@@ -1,30 +1,119 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { registrarReservaConAdelanto } from "@/services/reservaService";
 import { supabase } from "@/lib/supabase";
 
-export function FormularioReserva({ onBack }: { onBack: () => void }) {
+interface FormularioReservaProps {
+  onBack: () => void;
+  onCreated?: () => void;
+  fechaInicial?: string;
+  reservaEditar?: any | null;
+}
+
+function isoToDisplay(iso: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+  const [y, m, d] = iso.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+function displayToIso(display: string): string | null {
+  const match = display.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return null;
+  const [, d, m, y] = match;
+  const day = Number(d);
+  const month = Number(m);
+  const year = Number(y);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const fecha = new Date(year, month - 1, day);
+  if (
+    fecha.getFullYear() !== year ||
+    fecha.getMonth() !== month - 1 ||
+    fecha.getDate() !== day
+  ) {
+    return null;
+  }
+  return `${y}-${m}-${d}`;
+}
+
+function formatMaskedDate(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+function sumarDiasIso(iso: string, dias: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  const fecha = new Date(y, m - 1, d + dias);
+  const yyyy = fecha.getFullYear();
+  const mm = String(fecha.getMonth() + 1).padStart(2, "0");
+  const dd = String(fecha.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function FormularioReserva({
+  onBack,
+  onCreated,
+  fechaInicial,
+  reservaEditar = null,
+}: FormularioReservaProps) {
+  const esEdicion = Boolean(reservaEditar?.id);
+
   const [habitaciones, setHabitaciones] = useState<any[]>([]);
   const [todasLasReservas, setTodasLasReservas] = useState<any[]>([]);
   const [hospedajesActivos, setHospedajesActivos] = useState<any[]>([]);
   const [usuarioActual, setUsuarioActual] = useState<string>("Administrador");
-  const [busquedaReserva, setBusquedaReserva] = useState<string>("");
- 
+  const [cargando, setCargando] = useState(false);
+
+  const arrivalPickerRef = useRef<HTMLInputElement>(null);
+  const departurePickerRef = useRef<HTMLInputElement>(null);
+
+  const inicioInicial =
+    reservaEditar?.fecha_inicio?.slice(0, 10) ||
+    fechaInicial ||
+    new Date().toISOString().split("T")[0];
+
+  const finInicial =
+    reservaEditar?.fecha_fin?.slice(0, 10) || sumarDiasIso(inicioInicial, 1);
+
   const [formData, setFormData] = useState({
-    huesped_nombre: "",
-    huesped_telefono: "", 
-    fecha_inicio: new Date().toISOString().split("T")[0],
-    fecha_fin: "",
-    hora_llegada: "14:00",
-    ids_habitaciones: [] as string[],
-    monto_adelanto: 0,
-    tipo_pago: "efectivo",
+    huesped_nombre: reservaEditar?.huesped_nombre || "",
+    huesped_telefono: reservaEditar?.huesped_telefono || "",
+    fecha_inicio: inicioInicial,
+    fecha_fin: finInicial,
+    modo_hora: (reservaEditar?.hora_confirmada ? "known" : "unknown") as
+      | "unknown"
+      | "known",
+    hora_llegada: reservaEditar?.hora_llegada
+      ? String(reservaEditar.hora_llegada).slice(0, 5)
+      : "14:00",
+    nro_personas: reservaEditar?.nro_personas ?? 1,
+    observaciones: reservaEditar?.observaciones || "",
+    ids_habitaciones: reservaEditar?.id_habitacion
+      ? [String(reservaEditar.id_habitacion)]
+      : ([] as string[]),
+    monto_adelanto: Number(reservaEditar?.monto_adelanto || 0),
+    tipo_pago: (
+      Number(reservaEditar?.monto_adelanto || 0) === 0
+        ? "sin_adelanto"
+        : reservaEditar?.tipo_pago || "efectivo"
+    ) as "efectivo" | "qr" | "sin_adelanto",
   });
 
+  const [arrivalDisplay, setArrivalDisplay] = useState<string>(
+    isoToDisplay(inicioInicial)
+  );
+  const [departureDisplay, setDepartureDisplay] = useState<string>(
+    isoToDisplay(finInicial)
+  );
+
   const cargarDatos = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
     if (session?.user) {
       let nombreEncontrado = "Administrador";
 
@@ -52,11 +141,12 @@ export function FormularioReserva({ onBack }: { onBack: () => void }) {
       .select("*")
       .order("numero");
     setHabitaciones(habs || []);
-    
+
     const { data: res } = await supabase
       .from("reservas")
       .select("*, habitaciones(id, numero)")
-      .neq("estado", "cancelada");
+      .neq("estado", "cancelada")
+      .neq("estado", "anulada");
     setTodasLasReservas(res || []);
 
     const { data: hosp } = await supabase
@@ -70,147 +160,248 @@ export function FormularioReserva({ onBack }: { onBack: () => void }) {
     cargarDatos();
   }, []);
 
-  const cancelarReserva = async (reservaId: string) => {
-    if (!confirm("¿Estás seguro de que deseas cancelar esta reserva?")) {
-      return;
-    }
-
-    try {
-      const { data, error } = await supabase
-        .from("reservas")
-        .update({ estado: "cancelada" })
-        .eq("id", reservaId)
-        .select();
-
-      if (error) throw error;
-
-      if (!data || data.length === 0) {
-        alert("No se pudo actualizar. Verifica las políticas RLS de Supabase para la tabla reservas.");
-        return;
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !cargando) {
+        onBack();
       }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onBack, cargando]);
 
-      alert("Reserva cancelada exitosamente.");
-      await cargarDatos();
-    } catch (error) {
-      console.error("Error al cancelar la reserva:", error);
-      alert("Hubo un error al intentar cancelar la reserva.");
+  const actualizarFechaIngreso = (nuevoIso: string) => {
+    setArrivalDisplay(isoToDisplay(nuevoIso));
+    setFormData((prev) => {
+      let nuevaSalidaIso = prev.fecha_fin;
+      if (!nuevaSalidaIso || nuevaSalidaIso <= nuevoIso) {
+        nuevaSalidaIso = sumarDiasIso(nuevoIso, 1);
+        setDepartureDisplay(isoToDisplay(nuevaSalidaIso));
+      }
+      return {
+        ...prev,
+        fecha_inicio: nuevoIso,
+        fecha_fin: nuevaSalidaIso,
+      };
+    });
+  };
+
+  const actualizarFechaSalida = (nuevoIso: string) => {
+    setDepartureDisplay(isoToDisplay(nuevoIso));
+    setFormData((prev) => ({
+      ...prev,
+      fecha_fin: nuevoIso,
+    }));
+  };
+
+  const handleArrivalDisplayChange = (val: string) => {
+    const masked = formatMaskedDate(val);
+    setArrivalDisplay(masked);
+    const iso = displayToIso(masked);
+    if (iso) {
+      actualizarFechaIngreso(iso);
     }
+  };
+
+  const handleDepartureDisplayChange = (val: string) => {
+    const masked = formatMaskedDate(val);
+    setDepartureDisplay(masked);
+    const iso = displayToIso(masked);
+    if (iso) {
+      actualizarFechaSalida(iso);
+    }
+  };
+
+  const aplicarNochesRapidas = (noches: number) => {
+    const baseIso = displayToIso(arrivalDisplay) || formData.fecha_inicio;
+    if (!baseIso) return;
+    const salidaIso = sumarDiasIso(baseIso, noches);
+    setFormData((prev) => ({
+      ...prev,
+      fecha_inicio: baseIso,
+      fecha_fin: salidaIso,
+    }));
+    setDepartureDisplay(isoToDisplay(salidaIso));
   };
 
   const getEstadoHabitacion = (hab: any) => {
     const fechaSeleccionada = new Date(formData.fecha_inicio + "T00:00:00");
 
-    if (hab.estado_actual === "admin" || hab.estado_actual === "alquiler")
+    if (hab.estado_actual === "admin" || hab.estado_actual === "alquiler") {
       return {
-        color: "bg-orange-500",
         label: hab.estado_actual.toUpperCase(),
         disponible: false,
       };
+    }
 
     const hosp = hospedajesActivos.find((h) => h.id_habitacion === hab.id);
     if (hosp) {
       const ingreso = new Date(hosp.fecha_ingreso);
       const salida = new Date(ingreso);
       salida.setDate(ingreso.getDate() + (hosp.cantidad_dias || 1));
-      if (fechaSeleccionada >= ingreso && fechaSeleccionada < salida)
-        return { color: "bg-red-500", label: "OCUPADO", disponible: false };
+      if (fechaSeleccionada >= ingreso && fechaSeleccionada < salida) {
+        return { label: "OCUPADO", disponible: false };
+      }
     }
 
     const reserva = todasLasReservas.find(
       (r) =>
+        r.id !== reservaEditar?.id &&
         r.id_habitacion === hab.id &&
         fechaSeleccionada >= new Date(r.fecha_inicio + "T00:00:00") &&
-        fechaSeleccionada <= new Date(r.fecha_fin + "T00:00:00"),
+        fechaSeleccionada < new Date(r.fecha_fin + "T00:00:00")
     );
-    if (reserva)
-      return { color: "bg-violet-500", label: "RESERVADO", disponible: false };
+    if (reserva) {
+      return { label: "RESERVADO", disponible: false };
+    }
 
-    return { color: "bg-green-500", label: "LIBRE", disponible: true };
+    return { label: "LIBRE", disponible: true };
   };
 
   const toggleSeleccionarHabitacion = (hab: any) => {
     const estado = getEstadoHabitacion(hab);
     if (!estado.disponible) {
-      alert("Esta habitación no está disponible para reserva.");
+      alert(
+        "Esta habitación no está disponible para reserva en la fecha elegida."
+      );
       return;
     }
 
     setFormData((prev) => {
-      const yaSeleccionada = prev.ids_habitaciones.includes(hab.id);
+      const idStr = String(hab.id);
+      const yaSeleccionada = prev.ids_habitaciones.includes(idStr);
+
+      if (esEdicion) {
+        return {
+          ...prev,
+          ids_habitaciones: yaSeleccionada ? [] : [idStr],
+        };
+      }
+
       if (yaSeleccionada) {
         return {
           ...prev,
-          ids_habitaciones: prev.ids_habitaciones.filter((id) => id !== hab.id),
-        };
-      } else {
-        return {
-          ...prev,
-          ids_habitaciones: [...prev.ids_habitaciones, hab.id],
+          ids_habitaciones: prev.ids_habitaciones.filter((id) => id !== idStr),
         };
       }
+      return {
+        ...prev,
+        ids_habitaciones: [...prev.ids_habitaciones, idStr],
+      };
     });
   };
-
-  const [cargando, setCargando] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (cargando) return;
 
-    if (formData.ids_habitaciones.length === 0) {
-      alert("Por favor, selecciona al menos una habitación.");
+    const isoInicio = displayToIso(arrivalDisplay) || formData.fecha_inicio;
+    const isoFin = displayToIso(departureDisplay) || formData.fecha_fin;
+
+    if (!isoInicio || !isoFin) {
+      alert("Ingresa fechas válidas en formato dd/mm/aaaa.");
       return;
     }
 
-    const [anioInicio, mesInicio, diaInicio] = formData.fecha_inicio.split("-").map(Number);
-    const [anioFin, mesFin, diaFin] = formData.fecha_fin.split("-").map(Number);
+    if (formData.ids_habitaciones.length === 0) {
+      alert("Por favor, selecciona al menos una habitación disponible.");
+      return;
+    }
+
+    const [anioInicio, mesInicio, diaInicio] = isoInicio.split("-").map(Number);
+    const [anioFin, mesFin, diaFin] = isoFin.split("-").map(Number);
 
     const inicio = new Date(anioInicio, mesInicio - 1, diaInicio);
     const fin = new Date(anioFin, mesFin - 1, diaFin);
 
     if (inicio >= fin) {
-      alert("La fecha de fin debe ser posterior a la fecha de inicio.");
+      alert("La fecha de salida debe ser posterior a la fecha de ingreso.");
       return;
     }
 
     const diffTime = fin.getTime() - inicio.getTime();
     const diasNoches = Math.round(diffTime / (1000 * 60 * 60 * 24));
-    
-    // Extracción de hora y minuto para evaluar las horas de cortesía
-    const [horaStr, minutoStr] = formData.hora_llegada.split(":");
+
+    const horaEfectiva =
+      formData.modo_hora === "known" ? formData.hora_llegada : "14:00";
+    const [horaStr, minutoStr] = horaEfectiva.split(":");
     const horaInt = parseInt(horaStr) || 14;
     const minutoInt = parseInt(minutoStr) || 0;
-    
-    // Convertir a minutos totales desde las 00:00 para comparar con precisión
-    const minutosTotalesLlegada = (horaInt * 60) + minutoInt;
-    const minutosPermitidosInicio = 5 * 60;  // 05:00 a.m. (300 minutos)
-    const minutosPermitidosFin = 13 * 60;    // 13:00 p.m. (780 minutos)
+
+    const minutosTotalesLlegada = horaInt * 60 + minutoInt;
+    const minutosPermitidosInicio = 5 * 60;
+    const minutosPermitidosFin = 13 * 60;
 
     let dias = diasNoches;
-    const esHoraCortesia = minutosTotalesLlegada >= minutosPermitidosInicio && minutosTotalesLlegada < minutosPermitidosFin;
+    const esHoraCortesia =
+      minutosTotalesLlegada >= minutosPermitidosInicio &&
+      minutosTotalesLlegada < minutosPermitidosFin;
 
     if (!esHoraCortesia && horaInt < 13) {
-      // Si llega antes de las 05:00 a.m. (madrugada), aplica el cargo/día adicional
       dias = diasNoches + 1;
     }
 
     const horaFormateada =
-      formData.hora_llegada.length === 5
-        ? `${formData.hora_llegada}:00`
-        : formData.hora_llegada;
+      horaEfectiva.length === 5 ? `${horaEfectiva}:00` : horaEfectiva;
 
     setCargando(true);
     try {
-      const totalHabitaciones = formData.ids_habitaciones.length;
-      const adelantoTotal = formData.monto_adelanto;
+      const adelantoTotal =
+        formData.tipo_pago === "sin_adelanto" ? 0 : formData.monto_adelanto;
+      const hoyLocalIso = new Date().toLocaleDateString("en-CA");
 
+      // MODO EDICIÓN
+      if (esEdicion && reservaEditar?.id) {
+        const idHab = formData.ids_habitaciones[0];
+        const habSeleccionada = habitaciones.find(
+          (h) => String(h.id) === String(idHab)
+        );
+        const precioBase = Number(habSeleccionada?.precio_base || 0);
+        const montoTotalActualizado = precioBase * dias;
+
+        const { error: updateError } = await supabase
+          .from("reservas")
+          .update({
+            huesped_nombre: formData.huesped_nombre,
+            huesped_telefono: formData.huesped_telefono,
+            fecha_inicio: isoInicio,
+            fecha_fin: isoFin,
+            hora_llegada: horaFormateada,
+            nro_personas: formData.nro_personas,
+            observaciones: formData.observaciones.trim() || null,
+            id_habitacion: idHab,
+            cantidad_dias: dias,
+            monto_adelanto: adelantoTotal,
+            monto_total: montoTotalActualizado,
+          })
+          .eq("id", reservaEditar.id);
+
+        if (updateError) throw updateError;
+
+        if (isoInicio <= hoyLocalIso && idHab) {
+          await supabase
+            .from("habitaciones")
+            .update({ estado_actual: "O" })
+            .eq("id", idHab);
+        }
+
+        alert("Reserva actualizada exitosamente.");
+        onCreated?.();
+        onBack();
+        return;
+      }
+
+      // MODO CREACIÓN
+      const totalHabitaciones = formData.ids_habitaciones.length;
       const montoBaseEntero = Math.floor(adelantoTotal / totalHabitaciones);
       let acumuladoAdelanto = 0;
 
       for (let i = 0; i < totalHabitaciones; i++) {
         const idHab = formData.ids_habitaciones[i];
-        const habSeleccionada = habitaciones.find((h) => h.id === idHab);
+        const habSeleccionada = habitaciones.find(
+          (h) => String(h.id) === String(idHab)
+        );
         if (!habSeleccionada) continue;
 
         let adelantoEstaHab = montoBaseEntero;
@@ -223,9 +414,12 @@ export function FormularioReserva({ onBack }: { onBack: () => void }) {
         const datosReservaIndividual = {
           huesped_nombre: formData.huesped_nombre,
           huesped_telefono: formData.huesped_telefono,
-          fecha_inicio: formData.fecha_inicio,
-          fecha_fin: formData.fecha_fin,
+          fecha_inicio: isoInicio,
+          fecha_fin: isoFin,
           hora_llegada: horaFormateada,
+          hora_confirmada: formData.modo_hora === "known",
+          nro_personas: formData.nro_personas,
+          observaciones: formData.observaciones.trim() || null,
           id_habitacion: idHab,
           nro_habitacion: String(habSeleccionada.numero),
           responsable: usuarioActual,
@@ -237,271 +431,486 @@ export function FormularioReserva({ onBack }: { onBack: () => void }) {
           adelantoEstaHab,
           formData.tipo_pago,
           habSeleccionada.precio_base,
-          dias,
+          dias
         );
+
+        if (isoInicio <= hoyLocalIso) {
+          await supabase
+            .from("habitaciones")
+            .update({ estado_actual: "O" })
+            .eq("id", idHab);
+        }
       }
 
-      alert("Reservas y movimientos de caja registrados exitosamente.");
-
-      setFormData({
-        huesped_nombre: "",
-        huesped_telefono: "",
-        fecha_inicio: new Date().toISOString().split("T")[0],
-        fecha_fin: "",
-        hora_llegada: "14:00",
-        ids_habitaciones: [],
-        monto_adelanto: 0,
-        tipo_pago: "efectivo",
-      });
-
-      await cargarDatos();
+      alert("Reserva y movimientos de caja registrados exitosamente.");
+      onCreated?.();
+      onBack();
     } catch (error: any) {
-      console.error("Error al registrar reserva:", error);
+      console.error("Error al guardar reserva:", error);
       alert(
         "Error al procesar la reserva: " +
-          (error.message || "Intenta nuevamente"),
+          (error.message || "Intenta nuevamente")
       );
     } finally {
       setCargando(false);
     }
   };
 
-  // Filtrado de reservas por huésped o número de habitación
-  const reservasFiltradas = todasLasReservas.filter((r) => {
-    const textoBusqueda = busquedaReserva.toLowerCase();
-    const nombreHuesped = (r.huesped_nombre || "").toLowerCase();
-    const nroHabitacion = String(r.habitaciones?.numero || "").toLowerCase();
-    const encargado = (r.responsable || "").toLowerCase();
-
-    return (
-      nombreHuesped.includes(textoBusqueda) ||
-      nroHabitacion.includes(textoBusqueda) ||
-      encargado.includes(textoBusqueda)
-    );
-  });
-
   return (
-    <div className="max-w-5xl mx-auto p-6 space-y-8">
-      <button
-        onClick={onBack}
-        className="text-sm font-bold text-slate-400 hover:text-slate-800"
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      onClick={() => {
+        if (!cargando) onBack();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={esEdicion ? "Editar reserva" : "Nueva reserva"}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
       >
-        ← VOLVER
-      </button>
-      <h2 className="text-3xl font-black text-blue-900 uppercase text-center">
-        Sistema de Reservas
-      </h2>
-
-      <div className="bg-blue-50 p-6 rounded-3xl border border-blue-200">
-        <label className="text-blue-800 font-bold text-sm">
-          FECHA DE CONSULTA:
-        </label>
-        <input
-          type="date"
-          className="w-full p-2 mt-1 border rounded-lg text-sm"
-          value={formData.fecha_inicio}
-          onChange={(e) =>
-            setFormData({ ...formData, fecha_inicio: e.target.value })
-          }
-        />
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8 items-start">
-        <div className="md:col-span-2 space-y-4">
-          <div className="bg-slate-800 p-4 rounded-xl text-white grid grid-cols-2 md:grid-cols-4 gap-2 text-[10px] font-bold uppercase">
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 bg-violet-500 rounded"></div> Reservada
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 bg-red-500 rounded"></div> Ocupada
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 bg-orange-500 rounded"></div> Admin / Alq
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 bg-green-500 rounded"></div> Libre
-            </div>
+        {/* Cabecera del modal */}
+        <div className="px-6 py-5 border-b border-slate-100 flex items-start justify-between gap-4 bg-white">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
+              {esEdicion ? "Editar reserva" : "Nueva reserva"}
+            </h2>
+            <p className="text-xs sm:text-sm font-medium text-slate-500">
+              {esEdicion
+                ? "Modifica los datos de la reserva seleccionada"
+                : "Completa los datos para registrar la reserva"}
+            </p>
           </div>
-          <div className="bg-blue-100 p-6 rounded-3xl border border-blue-400 grid grid-cols-4 md:grid-cols-6 gap-3">
-            {habitaciones.map((h) => {
-              const estado = getEstadoHabitacion(h);
-              const estaSeleccionada = formData.ids_habitaciones.includes(h.id);
-              return (
-                <button
-                  key={h.id}
-                  type="button"
-                  onClick={() => toggleSeleccionarHabitacion(h)}
-                  className={`${estado.color} p-3 text-white rounded-xl flex flex-col items-center transition-all ${
-                    estaSeleccionada
-                      ? "ring-4 ring-blue-900 scale-105 shadow-lg brightness-110"
-                      : "hover:scale-105"
-                  }`}
-                >
-                  <span className="font-black text-sm">#{h.numero}</span>
-                  <span className="text-[8px] bg-black/20 px-1 rounded mt-1 truncate w-full">
-                    {estaSeleccionada ? "SELECCIONADA" : estado.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Cerrar"
+            className="w-9 h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-800 font-black text-lg flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            ×
+          </button>
         </div>
 
+        {/* Cuerpo scrolleable con formulario */}
         <form
+          id="booking-form"
           onSubmit={handleSubmit}
-          className="bg-blue-100 p-6 rounded-3xl border border-blue-400 shadow-lg space-y-4"
+          className="p-6 overflow-y-auto space-y-5"
         >
-          <h3 className="font-black text-slate-700 uppercase text-xs mb-2">
-            Nueva Reserva ({formData.ids_habitaciones.length} hab. seleccionadas)
-          </h3>
-          <div className="grid grid-cols-1 gap-4 text-[14px]">
-            <input
-              className="p-3 border rounded-xl"
-              placeholder="Huésped"
-              required
-              value={formData.huesped_nombre}
-              onChange={(e) =>
-                setFormData({ ...formData, huesped_nombre: e.target.value })
-              }
-            />
-            <input
-              className="p-3 border rounded-xl"
-              placeholder="Teléfono"
-              required
-              value={formData.huesped_telefono}
-              onChange={(e) =>
-                setFormData({ ...formData, huesped_telefono: e.target.value })
-              }
-            />
-            <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Nombre del huésped */}
+            <div className="sm:col-span-2 space-y-1.5">
+              <label
+                htmlFor="guest-name"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                Nombre del huésped
+              </label>
               <input
-                type="date"
-                className="p-3 border rounded-xl"
+                id="guest-name"
+                name="guest"
+                type="text"
                 required
-                value={formData.fecha_inicio}
+                maxLength={120}
+                placeholder="Nombre y apellido"
+                autoComplete="off"
+                value={formData.huesped_nombre}
                 onChange={(e) =>
-                  setFormData({ ...formData, fecha_inicio: e.target.value })
+                  setFormData({ ...formData, huesped_nombre: e.target.value })
                 }
-              />
-              <input
-                type="date"
-                className="p-3 border rounded-xl"
-                required
-                value={formData.fecha_fin}
-                onChange={(e) =>
-                  setFormData({ ...formData, fecha_fin: e.target.value })
-                }
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
               />
             </div>
-            <input
-              type="time"
-              className="p-3 border rounded-xl"
-              required
-              value={formData.hora_llegada}
-              onChange={(e) =>
-                setFormData({ ...formData, hora_llegada: e.target.value })
-              }
-            />
-            <div className="grid grid-cols-2 gap-4">
-              <select
-                className="p-3 border rounded-xl"
-                value={formData.tipo_pago}
-                onChange={(e) =>
-                  setFormData({ ...formData, tipo_pago: e.target.value })
-                }
+
+            {/* Teléfono */}
+            <div className="sm:col-span-2 space-y-1.5">
+              <label
+                htmlFor="guest-phone"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
               >
-                <option value="efectivo">Pago EF.</option>
-                <option value="qr">Pago QR.</option>
-              </select>
+                Teléfono
+              </label>
               <input
-                type="number"
-                className="p-3 border rounded-xl"
-                placeholder="Adelanto Total Bs."
-                value={formData.monto_adelanto || ""}
+                id="guest-phone"
+                name="phone"
+                type="tel"
+                maxLength={40}
+                placeholder="Número de contacto"
+                autoComplete="off"
+                value={formData.huesped_telefono}
+                onChange={(e) =>
+                  setFormData({ ...formData, huesped_telefono: e.target.value })
+                }
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
+              />
+            </div>
+
+            {/* Fecha de ingreso · día/mes/año */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="arrival-display"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                Fecha de ingreso · día/mes/año
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  id="arrival-display"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="dd/mm/aaaa"
+                  pattern="[0-9]{2}/[0-9]{2}/[0-9]{4}"
+                  title="Escribe día/mes/año, por ejemplo 26/10/2026"
+                  required
+                  value={arrivalDisplay}
+                  onChange={(e) => handleArrivalDisplayChange(e.target.value)}
+                  className="w-full pr-10 pl-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    arrivalPickerRef.current?.showPicker?.() ||
+                    arrivalPickerRef.current?.click()
+                  }
+                  aria-label="Elegir fecha de ingreso en calendario"
+                  className="absolute right-2.5 w-7 h-7 rounded-xl hover:bg-slate-200/70 text-slate-500 flex items-center justify-center text-sm cursor-pointer transition-colors"
+                >
+                  📅
+                </button>
+                <input
+                  ref={arrivalPickerRef}
+                  type="date"
+                  tabIndex={-1}
+                  value={formData.fecha_inicio}
+                  onChange={(e) => {
+                    if (e.target.value) actualizarFechaIngreso(e.target.value);
+                  }}
+                  className="sr-only"
+                />
+              </div>
+              <input
+                id="arrival"
+                name="arrival"
+                type="hidden"
+                value={formData.fecha_inicio}
+              />
+            </div>
+
+            {/* Fecha de salida · día/mes/año */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="departure-display"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                Fecha de salida · día/mes/año
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  id="departure-display"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="dd/mm/aaaa"
+                  pattern="[0-9]{2}/[0-9]{2}/[0-9]{4}"
+                  title="Escribe día/mes/año, por ejemplo 27/10/2026"
+                  required
+                  value={departureDisplay}
+                  onChange={(e) => handleDepartureDisplayChange(e.target.value)}
+                  className="w-full pr-10 pl-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    departurePickerRef.current?.showPicker?.() ||
+                    departurePickerRef.current?.click()
+                  }
+                  aria-label="Elegir fecha de salida en calendario"
+                  className="absolute right-2.5 w-7 h-7 rounded-xl hover:bg-slate-200/70 text-slate-500 flex items-center justify-center text-sm cursor-pointer transition-colors"
+                >
+                  📅
+                </button>
+                <input
+                  ref={departurePickerRef}
+                  type="date"
+                  tabIndex={-1}
+                  min={formData.fecha_inicio}
+                  value={formData.fecha_fin}
+                  onChange={(e) => {
+                    if (e.target.value) actualizarFechaSalida(e.target.value);
+                  }}
+                  className="sr-only"
+                />
+              </div>
+              <input
+                id="departure"
+                name="departure"
+                type="hidden"
+                value={formData.fecha_fin}
+              />
+            </div>
+
+            {/* Atajos rápidos de estadía */}
+            <div className="sm:col-span-2 flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-bold text-slate-400">
+                Salida rápida:
+              </span>
+              {[
+                { label: "+1 noche", dias: 1 },
+                { label: "+2 noches", dias: 2 },
+                { label: "+3 noches", dias: 3 },
+                { label: "1 semana", dias: 7 },
+              ].map((preset) => (
+                <button
+                  key={preset.dias}
+                  type="button"
+                  onClick={() => aplicarNochesRapidas(preset.dias)}
+                  className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-violet-100 text-slate-600 hover:text-violet-700 text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Habitaciones disponibles */}
+            <div className="sm:col-span-2 space-y-2">
+              <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
+                Habitaciones disponibles ({formData.ids_habitaciones.length}{" "}
+                seleccionadas)
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-52 overflow-y-auto p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
+                {habitaciones.map((hab) => {
+                  const estado = getEstadoHabitacion(hab);
+                  const seleccionada = formData.ids_habitaciones.includes(
+                    String(hab.id)
+                  );
+
+                  return (
+                    <label
+                      key={hab.id}
+                      className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs transition-all cursor-pointer select-none ${
+                        !estado.disponible
+                          ? "opacity-55 bg-slate-100 border-slate-200 cursor-not-allowed"
+                          : seleccionada
+                            ? "bg-violet-50 border-violet-500 ring-2 ring-violet-500/20"
+                            : "bg-white border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        name="rooms"
+                        value={String(hab.numero)}
+                        checked={seleccionada}
+                        disabled={!estado.disponible}
+                        onChange={() => toggleSeleccionarHabitacion(hab)}
+                        className="mt-0.5 accent-violet-600 rounded"
+                      />
+                      <span className="leading-tight">
+                        <strong className="block font-black text-slate-800">
+                          #{hab.numero}
+                        </strong>
+                        <small className="block text-[10px] font-medium text-slate-500">
+                          {hab.tipo || "Habitación"} · Bs {hab.precio_base}
+                        </small>
+                        {!estado.disponible && (
+                          <span className="inline-block mt-1 text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
+                            {estado.label}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <p className="text-xs text-slate-400">
+                Puedes dejar la habitación sin asignar y elegirla después.
+                Ninguna tarjeta se marcará en morado hasta asignarla.
+              </p>
+            </div>
+
+            {/* Hora de llegada */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="arrival-time-mode"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                Hora de llegada
+              </label>
+              <select
+                id="arrival-time-mode"
+                name="timeMode"
+                value={formData.modo_hora}
                 onChange={(e) =>
                   setFormData({
                     ...formData,
-                    monto_adelanto: parseInt(e.target.value) || 0,
+                    modo_hora: e.target.value as "unknown" | "known",
                   })
                 }
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500"
+              >
+                <option value="unknown">Sin confirmar</option>
+                <option value="known">Hora confirmada</option>
+              </select>
+            </div>
+
+            {/* N.º de personas */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="reservation-people"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                N.º de personas
+              </label>
+              <input
+                id="reservation-people"
+                name="people"
+                type="number"
+                min={1}
+                max={30}
+                step={1}
+                required
+                value={formData.nro_personas}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    nro_personas: Math.max(1, parseInt(e.target.value) || 1),
+                  })
+                }
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500"
+              />
+            </div>
+
+            {/* Hora confirmada */}
+            {formData.modo_hora === "known" && (
+              <div className="sm:col-span-2 space-y-1.5">
+                <label
+                  htmlFor="arrival-time"
+                  className="block text-xs font-black uppercase tracking-wider text-slate-700"
+                >
+                  Hora confirmada
+                </label>
+                <input
+                  id="arrival-time"
+                  name="time"
+                  type="time"
+                  value={formData.hora_llegada}
+                  onChange={(e) =>
+                    setFormData({ ...formData, hora_llegada: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500"
+                />
+              </div>
+            )}
+
+            {/* Observaciones */}
+            <div className="sm:col-span-2 space-y-1.5">
+              <label
+                htmlFor="reservation-notes"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                Observaciones
+              </label>
+              <textarea
+                id="reservation-notes"
+                name="notes"
+                maxLength={500}
+                rows={3}
+                placeholder="Indicaciones para recepción"
+                value={formData.observaciones}
+                onChange={(e) =>
+                  setFormData({ ...formData, observaciones: e.target.value })
+                }
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 resize-none"
+              />
+            </div>
+
+            {/* Medio del adelanto */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="payment"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                Medio del adelanto
+              </label>
+              <select
+                id="payment"
+                name="payment"
+                value={formData.tipo_pago}
+                onChange={(e) => {
+                  const nuevoMedio = e.target.value as
+                    | "efectivo"
+                    | "qr"
+                    | "sin_adelanto";
+                  setFormData((prev) => ({
+                    ...prev,
+                    tipo_pago: nuevoMedio,
+                    monto_adelanto:
+                      nuevoMedio === "sin_adelanto" ? 0 : prev.monto_adelanto,
+                  }));
+                }}
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500"
+              >
+                <option value="efectivo">Efectivo</option>
+                <option value="qr">QR</option>
+                <option value="sin_adelanto">Sin adelanto</option>
+              </select>
+            </div>
+
+            {/* Adelanto · Bs */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="advance"
+                className="block text-xs font-black uppercase tracking-wider text-slate-700"
+              >
+                Adelanto · Bs
+              </label>
+              <input
+                id="advance"
+                name="advance"
+                type="number"
+                min={0}
+                step={1}
+                disabled={formData.tipo_pago === "sin_adelanto"}
+                value={formData.monto_adelanto}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    monto_adelanto: Math.max(0, parseInt(e.target.value) || 0),
+                  })
+                }
+                className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 disabled:opacity-50"
               />
             </div>
           </div>
-          <button
-            type="submit"
-            disabled={cargando}
-            className={`w-full p-4 rounded-xl font-black uppercase ${
-              cargando
-                ? "bg-gray-400 cursor-not-allowed"
-                : "bg-blue-600 text-white"
-            }`}
-          >
-            {cargando ? "Registrando..." : "Confirmar Reservas"}
-          </button>
+
+          {/* Pie de acciones del modal */}
+          <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              disabled={cargando}
+              className="px-5 py-2.5 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-black uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+
+            <button
+              type="submit"
+              disabled={cargando}
+              className="px-6 py-2.5 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-violet-200 transition-all cursor-pointer disabled:opacity-50"
+            >
+              {cargando
+                ? "Guardando..."
+                : esEdicion
+                  ? "Guardar cambios"
+                  : "Registrar reserva"}
+            </button>
+          </div>
         </form>
-      </div>
-
-      <div className="bg-white p-6 rounded-3xl border space-y-4">
-        <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-          <h3 className="font-black text-slate-400 uppercase text-xs">
-            Reservas próximas ({reservasFiltradas.length})
-          </h3>
-          <input
-            type="text"
-            placeholder="Buscar por huésped, habitación o encargado..."
-            className="w-full md:w-80 p-3 border rounded-2xl text-sm outline-none focus:ring-2 focus:ring-blue-600"
-            value={busquedaReserva}
-            onChange={(e) => setBusquedaReserva(e.target.value)}
-          />
-        </div>
-
-        <table className="w-full text-sm text-left">
-          <thead>
-            <tr className="text-slate-400 uppercase text-[10px] tracking-widest border-b border-slate-200">
-              <th className="pb-3 text-left">Huésped</th>
-              <th className="pb-3 text-center">Hab.</th>
-              <th className="pb-3 text-left">Fecha Ingreso</th>
-              <th className="pb-3 text-left">Fecha E. Final</th>
-              <th className="pb-3 text-left">Hora</th>
-              <th className="pb-3 text-left">Adelanto</th>
-              <th className="pb-3 text-left">Encargado</th>
-              <th className="pb-3 text-center">Estado</th>
-              <th className="pb-3 text-center">Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reservasFiltradas.length > 0 ? (
-              reservasFiltradas.map((r) => (
-                <tr key={r.id} className="border-t hover:bg-slate-50">
-                  <td className="p-3 text-left font-bold">{r.huesped_nombre}</td>
-                  <td className="p-3 text-center font-semibold">
-                    Hab. {r.habitaciones?.numero}
-                  </td>
-                  <td className="p-3 text-left">{r.fecha_inicio}</td>
-                  <td className="p-3 text-left">{r.fecha_fin}</td>
-                  <td className="p-3 text-left">{r.hora_llegada}</td>
-                  <td className="p-3 text-left font-semibold">{r.monto_adelanto} Bs.</td>
-                  <td className="p-3 text-left text-slate-600 font-medium">{r.nombre_encargado || "N/A"}</td>
-                  <td className="p-3 text-center text-blue-600 uppercase font-bold text-xs">{r.estado}</td>
-                  <td className="p-3 text-center">
-                    <button
-                      onClick={() => cancelarReserva(r.id)}
-                      className="bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white px-3 py-1.5 rounded-xl font-black text-[10px] uppercase transition-all shadow-sm"
-                    >
-                      Cancelar
-                    </button>
-                  </td>
-                </tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={9} className="p-6 text-center text-slate-400 font-medium">
-                  No se encontraron reservas con ese criterio de búsqueda.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
       </div>
     </div>
   );
