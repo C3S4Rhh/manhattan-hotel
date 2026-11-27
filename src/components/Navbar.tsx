@@ -188,7 +188,7 @@ export function Navbar({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Botón Menú solo en móvil / pantallas menores a lg */}
+            {/* Botón Menú solo en móvil/ pantallas menores a lg */}
             <button
               onClick={() => setIsOpen(!isOpen)}
               className="lg:hidden bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-black transition-all border border-slate-700 flex items-center gap-1.5"
