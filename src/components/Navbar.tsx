@@ -152,7 +152,7 @@ export function Navbar({
           💼 Caja
         </button>
       )}
-      {/* Botón exclusivo para  Reservas */}
+      {/* Botón exclusivo para Reservas */}
       <button
         onClick={onReservasClick}
         className="bg-teal-500/10 hover:bg-teal-600 text-teal-400 hover:text-white px-3 py-2 rounded-xl text-[10px] font-black transition-all border border-teal-500/20 uppercase tracking-wider whitespace-nowrap"
