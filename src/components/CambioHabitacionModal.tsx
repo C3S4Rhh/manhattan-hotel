@@ -13,41 +13,40 @@ export function CambioHabitacionModal({
   const [cargando, setCargando] = useState(false);
   const [observaciones, setObservaciones] = useState("");
 
-  // Cálculo del acumulado previo real (incluyendo días extra si los hubiera)
-  const calcularTotalActualPrevio = () => {
-    const precioBase = Number(registro?.precio_acordado || 0);
-    const totalDias = Number(registro?.cantidad_dias || 1);
-    const precioPorDia = totalDias > 0 ? precioBase / totalDias : precioBase;
-    
+  // Cálculo del subtotal bruto previo (sin restar descuento aquí para no duplicarlo en EstadoEstancias)
+  const calcularSubtotalPrevio = () => {
+    const precioNoche = Number(registro?.precio_acordado || hab?.precio_base || 0);
+    const totalDias = Math.max(1, Number(registro?.cantidad_dias || 1));
     const diasExtraActuales = Number(registro?.medios_dias_extra || 0);
-    const subtotalConExtra = precioBase + (diasExtraActuales * precioPorDia);
-    const descuento = Number(registro?.descuento_monto || 0);
-
-    return Math.max(0, subtotalConExtra - descuento);
+    return Math.max(0, precioNoche * (totalDias + diasExtraActuales));
   };
 
-  const montoPrevio = calcularTotalActualPrevio();
+  const montoPrevio = calcularSubtotalPrevio();
 
-  // Inicializamos el input directamente con solo el monto acumulado previo
   const [nuevoTotalGlobal, setNuevoTotalGlobal] = useState<number>(montoPrevio);
-  
-  // Estado para permitir editar el precio de la nueva habitación si se requiere
-  const [precioNuevaHabitacionEditable, setPrecioNuevaHabitacionEditable] = useState<number>(0);
+  const [precioNuevaHabitacionEditable, setPrecioNuevaHabitacionEditable] =
+    useState<number>(0);
 
   useEffect(() => {
     const fetchLibres = async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("habitaciones")
         .select("*")
-        .eq("estado_actual", "L");
+        .eq("estado_actual", "L")
+        .order("numero", { ascending: true });
+
+      if (error) {
+        console.error("Error cargando habitaciones libres:", error.message);
+      }
       setHabitacionesLibres(data || []);
     };
     fetchLibres();
   }, []);
 
-  const habitacionDestino = habitacionesLibres.find((h) => h.id === nuevaHabitacionId);
+  const habitacionDestino = habitacionesLibres.find(
+    (h) => h.id === nuevaHabitacionId
+  );
 
-  // Al seleccionar la nueva habitación, colocamos el monto acumulado previo y asignamos su precio base
   useEffect(() => {
     if (habitacionDestino) {
       setNuevoTotalGlobal(montoPrevio);
@@ -56,50 +55,83 @@ export function CambioHabitacionModal({
   }, [nuevaHabitacionId, montoPrevio]);
 
   const ejecutarCambio = async () => {
-    if (!nuevaHabitacionId) return alert("Selecciona una habitación");
-    setCargando(true);
+    if (!nuevaHabitacionId) {
+      alert("Selecciona una habitación");
+      return;
+    }
+    if (!registro?.id) {
+      alert("No se encontró la estancia activa");
+      return;
+    }
 
+    setCargando(true);
     try {
       const {
         data: { user },
       } = await supabase.auth.getUser();
 
-      // 1. Actualizamos el hospedaje con la nueva habitación y el precio acordado final
-      await supabase
+      const totalDias = Math.max(1, Number(registro?.cantidad_dias || 1));
+      const diasExtraActuales = Number(registro?.medios_dias_extra || 0);
+      const divisorDias = Math.max(1, totalDias + diasExtraActuales);
+
+      // Si el usuario ajusta el monto acumulado global, derivamos la tarifa por noche coherente
+      const tarifaPorNocheActualizada =
+        nuevoTotalGlobal > 0
+          ? Number((nuevoTotalGlobal / divisorDias).toFixed(2))
+          : Number(
+              precioNuevaHabitacionEditable ||
+                registro?.precio_acordado ||
+                hab?.precio_base ||
+                0
+            );
+
+      const { error: errHosp } = await supabase
         .from("hospedajes")
-        .update({ 
+        .update({
           id_habitacion: nuevaHabitacionId,
-          precio_acordado: nuevoTotalGlobal 
+          precio_acordado: tarifaPorNocheActualizada,
+          responsable_ultimo_cambio:
+            user?.email || user?.user_metadata?.nombre || registro?.responsable,
+          ultima_modificacion_at: new Date().toISOString(),
         })
         .eq("id", registro.id);
 
-      // 2. Registrar auditoría con el detalle del cambio y el precio editable de la nueva hab
-      const detalleObs = `${observaciones} | Cambio de Hab. #${hab.numero} a Hab. #${habitacionDestino?.numero}. Monto Acumulado Asignado: Bs. ${nuevoTotalGlobal} (Precio nueva hab reg: Bs. ${precioNuevaHabitacionEditable})`;
-      
-      await supabase.from("cambios_habitacion").insert([
-        {
-          hospedaje_id: registro.id,
-          habitacion_anterior_id: hab.id,
-          habitacion_nueva_id: nuevaHabitacionId,
-          usuario_id: user?.id,
-          observaciones: detalleObs,
-        },
-      ]);
+      if (errHosp) throw errHosp;
 
-      // 3. Actualizar estados de las habitaciones
-      await supabase
+      const detalleObs = `${observaciones.trim()} | Cambio de Hab. #${hab.numero} a Hab. #${habitacionDestino?.numero}. Monto Acumulado Asignado: Bs. ${nuevoTotalGlobal} (Tarifa noche: Bs. ${tarifaPorNocheActualizada}, Precio nueva hab: Bs. ${precioNuevaHabitacionEditable})`;
+
+      const { error: errCambio } = await supabase
+        .from("cambios_habitacion")
+        .insert([
+          {
+            hospedaje_id: registro.id,
+            habitacion_anterior_id: hab.id,
+            habitacion_nueva_id: nuevaHabitacionId,
+            usuario_id: user?.id || null,
+            observaciones: detalleObs,
+          },
+        ]);
+
+      if (errCambio) throw errCambio;
+
+      const { error: errHabAnterior } = await supabase
         .from("habitaciones")
         .update({ estado_actual: "L", estado_limpieza: "sucio" })
         .eq("id", hab.id);
-      await supabase
+
+      if (errHabAnterior) throw errHabAnterior;
+
+      const { error: errHabNueva } = await supabase
         .from("habitaciones")
-        .update({ estado_actual: "o", estado_limpieza: "limpio" })
+        .update({ estado_actual: "O", estado_limpieza: "limpio" })
         .eq("id", nuevaHabitacionId);
+
+      if (errHabNueva) throw errHabNueva;
 
       onSuccess();
       onClose();
     } catch (e: any) {
-      alert("Error: " + e.message);
+      alert("Error al cambiar de habitación: " + e.message);
     } finally {
       setCargando(false);
     }
@@ -128,11 +160,12 @@ export function CambioHabitacionModal({
           </select>
         </div>
 
-        {/* Panel para controlar el monto acumulado y editar el precio de la nueva habitación */}
         {nuevaHabitacionId && (
           <div className="bg-slate-50 p-4 rounded-2xl border space-y-3">
-            <p className="text-[10px] font-black uppercase text-slate-500">Control de Precios y Monto</p>
-            
+            <p className="text-[10px] font-black uppercase text-slate-500">
+              Control de Precios y Monto
+            </p>
+
             <div>
               <label className="text-[9px] font-black uppercase text-slate-600 block mb-1">
                 Precio de la nueva habitación (Editable)
@@ -142,7 +175,9 @@ export function CambioHabitacionModal({
                 step="0.01"
                 className="w-full p-2.5 bg-white border rounded-xl text-sm font-bold text-slate-700"
                 value={precioNuevaHabitacionEditable}
-                onChange={(e) => setPrecioNuevaHabitacionEditable(parseFloat(e.target.value) || 0)}
+                onChange={(e) =>
+                  setPrecioNuevaHabitacionEditable(parseFloat(e.target.value) || 0)
+                }
               />
             </div>
 
@@ -155,7 +190,9 @@ export function CambioHabitacionModal({
                 step="0.01"
                 className="w-full p-3 bg-white border-2 border-blue-500 rounded-xl text-base font-black text-blue-600"
                 value={nuevoTotalGlobal}
-                onChange={(e) => setNuevoTotalGlobal(parseFloat(e.target.value) || 0)}
+                onChange={(e) =>
+                  setNuevoTotalGlobal(parseFloat(e.target.value) || 0)
+                }
               />
             </div>
           </div>
@@ -176,12 +213,14 @@ export function CambioHabitacionModal({
 
         <div className="flex gap-2 pt-2">
           <button
+            type="button"
             onClick={onClose}
             className="flex-1 py-3 text-slate-400 font-bold text-xs uppercase hover:text-slate-600"
           >
             Cancelar
           </button>
           <button
+            type="button"
             onClick={ejecutarCambio}
             disabled={cargando}
             className="flex-1 bg-blue-600 text-white py-3 rounded-xl font-black text-xs uppercase hover:bg-blue-700 transition-all"
