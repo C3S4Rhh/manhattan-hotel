@@ -224,7 +224,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* 3. CENTRO DE HISTORIALES */}
+        {/* 3.CENTRO DE HISTORIALES */}
         {vista === "centrohistorial" && (
           <div className="space-y-4">
             <button
