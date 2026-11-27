@@ -16,7 +16,12 @@ interface HuespedRelacional {
     id: string;
     fecha_ingreso: string;
     nro_pax?: number;
-    hora_ingreso: string; 
+    hora_ingreso: string;
+    fecha_salida?: string | null;
+    hora_salida?: string | null;
+    cantidad_dias?: number | null;
+    medios_dias_extra?: number | null;
+    estado?: string | null;
     responsable: string;
     recepcionista: string;
     habitaciones: {
@@ -42,7 +47,7 @@ export function useListaHuespedes() {
   const obtenerHuespedesActivos = async () => {
     try {
       setCargando(true);
-      
+
       const { data, error } = await supabase
         .from('detalle_hospedaje_huespedes')
         .select(`
@@ -54,6 +59,11 @@ export function useListaHuespedes() {
             fecha_ingreso,
             nro_pax,
             hora_ingreso,
+            fecha_salida,
+            hora_salida,
+            cantidad_dias,
+            medios_dias_extra,
+            estado,
             responsable,
             recepcionista,
             habitaciones!inner ( numero )
@@ -70,15 +80,18 @@ export function useListaHuespedes() {
         const formateados = datosTyped.map(item => ({
           ...item,
           // 1. Prioridad: Usa 'responsable' de la tabla hospedajes
-          responsable_nombre: item.hospedajes?.responsable || item.hospedajes?.recepcionista || 'S/N',
-          
+          responsable_nombre:
+            item.hospedajes?.responsable || item.hospedajes?.recepcionista || 'S/N',
+
           // 2. Extrae el número de habitación normalizado como string para facilitar cruces
-          habitacion_nro: item.hospedajes?.habitaciones?.numero ? String(item.hospedajes.habitaciones.numero) : '??',
-          
+          habitacion_nro: item.hospedajes?.habitaciones?.numero
+            ? String(item.hospedajes.habitaciones.numero)
+            : '??',
+
           // 3. Formatea la hora para evitar desfases de zona horaria
           hora_display: formatearHoraBolivia(item.hospedajes?.hora_ingreso || '')
         }));
-        
+
         setHuespedes(formateados);
       }
     } catch (error: any) {
