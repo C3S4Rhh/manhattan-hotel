@@ -243,7 +243,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* 4. HISTORIAL DE HOSPEDAJES */}
+        {/* 4. HISTORIAL DE  HOSPEDAJES */}
         {vista === "historialhospedajes" && (
           <div className="space-y-4">
             <button
