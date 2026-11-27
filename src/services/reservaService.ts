@@ -9,7 +9,12 @@ export const registrarReservaConAdelanto = async (
 ) => {
   const { data: { user } } = await supabase.auth.getUser();
   
-  const nombreEmpleado = user?.user_metadata?.full_name || user?.email?.split('@')[0] || "Admin";
+  const nombreEmpleado =
+    datosReserva.responsable ||
+    user?.user_metadata?.nombre ||
+    user?.user_metadata?.full_name ||
+    user?.email?.split('@')[0] ||
+    "Admin";
   
   // 0. Validar sesión de caja
   const { data: sesion, error: sesionError } = await supabase
@@ -22,8 +27,11 @@ export const registrarReservaConAdelanto = async (
   if (!sesion) throw new Error("No hay una sesión de caja abierta. Por favor, abre caja antes de registrar reservas.");
 
   // 1. Cálculo exacto de montos usando los días correctos
+  const adelantoLimpio = tipoPago === 'sin_adelanto' ? 0 : Math.max(0, Number(montoAdelanto) || 0);
   const montoTotalReserva = precioBase * cantidadDias;
-  const saldoPendiente = montoTotalReserva - montoAdelanto;
+  const saldoPendiente = montoTotalReserva - adelantoLimpio;
+
+  const notaRecepcion = datosReserva.observaciones ? ` | Nota: ${datosReserva.observaciones}` : '';
 
   // 2. Insertar Reserva
   const { data: reserva, error: resError } = await supabase
@@ -37,8 +45,10 @@ export const registrarReservaConAdelanto = async (
       fecha_inicio: datosReserva.fecha_inicio,
       fecha_fin: datosReserva.fecha_fin,
       hora_llegada: datosReserva.hora_llegada,
+      nro_personas: datosReserva.nro_personas ?? 1,
+      observaciones: datosReserva.observaciones ?? null,
       cantidad_dias: cantidadDias,
-      monto_adelanto: montoAdelanto,
+      monto_adelanto: adelantoLimpio,
       monto_total: montoTotalReserva,
       estado: 'confirmada'
     }])
@@ -48,8 +58,8 @@ export const registrarReservaConAdelanto = async (
   if (resError) throw resError;
 
   try {
-    // 3. Registrar en caja_movimientos con los montos reales
-    if (montoAdelanto >= 0) {
+    // 3. Registrar en caja_movimientos solo si hubo adelanto mayor a 0
+    if (adelantoLimpio > 0) {
       const { error: cajaError } = await supabase.from('caja_movimientos').insert([{
         id_sesion: sesion.id,
         id_usuario: user?.id,
@@ -58,14 +68,14 @@ export const registrarReservaConAdelanto = async (
         nro_habitacion: datosReserva.nro_habitacion,
         cantidad_dias: cantidadDias,  
         tipo_movimiento: 'ingreso',
-        categoria: 'Adelanto Reserva',
+        categoria: 'Adelanto Reserva', 
         monto_total: montoTotalReserva,
-        monto_reserva: montoAdelanto,
+        monto_reserva: adelantoLimpio,
         monto_saldo: saldoPendiente,
-        monto_efectivo: tipoPago === 'efectivo' ? montoAdelanto : 0,
-        monto_qr: tipoPago === 'qr' ? montoAdelanto : 0,
+        monto_efectivo: tipoPago === 'efectivo' ? adelantoLimpio : 0,
+        monto_qr: tipoPago === 'qr' ? adelantoLimpio : 0,
         huesped_referencia: datosReserva.huesped_nombre,
-        observaciones: `Reserva Hab. ${datosReserva.nro_habitacion}. Total: ${montoTotalReserva}Bs. Saldo: ${saldoPendiente}Bs.`,
+        observaciones: `Reserva Hab. ${datosReserva.nro_habitacion}. Total: ${montoTotalReserva}Bs. Saldo: ${saldoPendiente}Bs.${notaRecepcion}`,
         fecha: new Date().toISOString()
       }]);
 
