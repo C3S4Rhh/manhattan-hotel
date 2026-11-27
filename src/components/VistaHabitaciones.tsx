@@ -70,6 +70,7 @@ export function VistaHabitaciones({
   onHistorialesClick,
   onRegistrosClick,
   onReservasClick,
+  
 }: VistaHabitacionesProps) {
   const [busquedaHab, setBusquedaHab] = useState("");
   const [filtroEstadoHab, setFiltroEstadoHab] = useState("todas");
