@@ -99,7 +99,7 @@ export function DashboardHeader({
 
   return (
     <div className="mb-8 space-y-4">
-      {/* Cabecera superior con título y botones principales */}
+      {/* Cabecera superior con título y botones  principales */}
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
         <div className="flex flex-col">
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
