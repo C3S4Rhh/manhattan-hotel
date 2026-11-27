@@ -774,7 +774,7 @@ export function VistaInicio({
         )}
       </div>
 
-      {/* Formulario rápido de reservas */}
+      {/* Formulario rápido de reservas  */}
       {mostrarFormularioReserva && (
         <FormularioReserva
           fechaInicial={new Date().toLocaleDateString("en-CA")}
