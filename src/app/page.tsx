@@ -5,9 +5,9 @@ import { useListaHuespedes } from "@/hook/useListaHuespedes";
 import { useClientesGlobal } from "@/hook/useClientesGlobal";
 import { Navbar } from "@/components/Navbar";
 import { Login } from "@/components/Login";
-import { HabitacionCard } from "@/components/HabitacionCard";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { PanelHuespedesActivos } from "@/components/PanelHuespedesActivos";
+import { VistaInicio } from "@/components/VistaInicio";
+import { VistaHabitaciones } from "@/components/VistaHabitaciones";
+import { VistaOpciones } from "@/components/VistaOpciones";
 import { CheckInModal } from "@/components/CheckInModal";
 import { CheckOutModal } from "@/components/CheckOutModal";
 import { DirectorioHabitaciones } from "@/components/DirectorioHabitaciones";
@@ -26,13 +26,18 @@ import { VistaCentroHistorial } from "@/components/VistaCentroHistorial";
 import HistorialHospedajes from "@/components/HistorialHospedajes";
 import { supabase } from "@/lib/supabase";
 import { EstadoEstancias } from "@/components/EstadoEstancias";
+import { GestionCaja } from "@/components/GestionCaja";
 
 export default function Home() {
   const [vista, setVista] = useState<
+    | "inicio"
+    | "habitaciones"
+    | "opciones"
     | "mapa"
     | "config"
     | "clientes"
     | "caja"
+    | "admin_caja"
     | "datos"
     | "historial"
     | "centrohistorial"
@@ -45,7 +50,7 @@ export default function Home() {
     | "ingresoshabitaciones"
     | "reservas"
     | "estadoestancias"
-  >("mapa");
+  >("inicio");
 
   const {
     habitacionesFiltradas,
@@ -65,6 +70,7 @@ export default function Home() {
     cargarHabitaciones,
     habitaciones,
   } = useDashboard();
+
   const [refresh, setRefresh] = useState(0);
   const {
     huespedes,
@@ -106,84 +112,78 @@ export default function Home() {
       />
     );
 
+  const volverHabitaciones = () => setVista("habitaciones");
+
   return (
     <main className="bg-slate-50 min-h-screen">
       <Navbar
         usuario={usuarioActivo}
         setVista={setVista}
         onEgresosClick={() => setVista("egresos")}
-        onCajaClick={() => setVista("caja")}
+        onCajaClick={() => setVista("admin_caja")}
         onDatosClick={() => setVista("datos")}
         onHistorialClick={() => setVista("historial")}
         onCajaChicaClick={() => setVista("cajachica")}
+        onReservasClick={() => setVista("reservas")}
         onCajaChange={() => verificarEstadoCaja()}
       />
 
-      <div className="p-8">
-        {/* 1. VISTA PRINCIPAL: MAPA */}
-        {vista === "mapa" && (
-          <>
-            <DashboardHeader
-              verHuespedes={verHuespedes}
-              setVerHuespedes={(val) => {
-                setVerHuespedes(val);
-                if (val) refrescarHuespedes();
-              }}
-              soloOcupadas={soloOcupadas}
-              setSoloOcupadas={setSoloOcupadas}
-              usuarioNombre={usuarioActivo.nombre}
-              cantidadHuespedes={huespedes.length}
-              onConfigClick={() => setVista("config")}
-              onHistorialesClick={() => setVista("centrohistorial")}
-              onRegistrosClick={() => setVista("registros")}
-              onReservasClick={() => setVista("reservas")}
-            />
-
-            <div className="flex gap-6">
-              {!verHuespedes ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-6 w-full">
-                  {habitacionesFiltradas.map((hab) => (
-                    <HabitacionCard
-                      key={hab.id}
-                      hab={hab}
-                      onSelect={(h) => {
-                        if (!cajaAbierta) {
-                          alert("Debes abrir caja primero");
-                          return;
-                        }
-                        manejarSeleccion(h);
-                      }}
-                      cajaAbierta={cajaAbierta}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="w-full flex justify-center">
-                  <div className="w-full max-w-4xl">
-                    <PanelHuespedesActivos />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {!verHuespedes &&
-              soloOcupadas &&
-              habitacionesFiltradas.length === 0 && (
-                <div className="text-center py-20 bg-white rounded-3xl border-2 border-dashed border-slate-200 text-slate-400 font-bold">
-                  No hay habitaciones ocupadas en este momento.
-                </div>
-              )}
-          </>
+      <div className="p-4 sm:p-8">
+        {/* 0. VISTA INICIO */}
+        {vista === "inicio" && (
+          <VistaInicio
+            usuario={usuarioActivo}
+            habitaciones={habitaciones}
+            cantidadHuespedes={huespedes.length}
+            cajaAbierta={cajaAbierta}
+            setVista={setVista}
+            onRefrescarHuespedes={refrescarHuespedes}
+          />
         )}
 
-        {/* 2. VISTA: CONFIGURACIÓN DE HABITACIONES */}
+        {/* 1. VISTA HABITACIONES (y alias "mapa") */}
+        {(vista === "habitaciones" || vista === "mapa") && (
+          <VistaHabitaciones
+            habitacionesFiltradas={habitacionesFiltradas}
+            clientes={todosLosClientes}
+            usuarioNombre={usuarioActivo.nombre}
+            cantidadHuespedes={huespedes.length}
+            cajaAbierta={cajaAbierta}
+            verHuespedes={verHuespedes}
+            setVerHuespedes={setVerHuespedes}
+            soloOcupadas={soloOcupadas}
+            setSoloOcupadas={setSoloOcupadas}
+            refrescarHuespedes={refrescarHuespedes}
+            manejarSeleccion={manejarSeleccion}
+            onConfigClick={() => setVista("config")}
+            onHistorialesClick={() => setVista("centrohistorial")}
+            onRegistrosClick={() => setVista("registros")}
+            onReservasClick={() => setVista("reservas")}
+          />
+        )}
+
+        {/* VISTA MÁS OPCIONES */}
+        {vista === "opciones" && (
+          <VistaOpciones
+            usuario={usuarioActivo}
+            setVista={setVista}
+            onCajaClick={() => setVista("admin_caja")}
+            onGestionCajaClick={() => setVista("caja")}
+            onDatosClick={() => setVista("datos")}
+            onHistorialClick={() => setVista("historial")}
+            onCajaChicaClick={() => setVista("cajachica")}
+            onEgresosClick={() => setVista("egresos")}
+          />
+        )}
+
+        {/* 2. CONFIGURACIÓN DE HABITACIONES */}
         {vista === "config" && (
           <div className="space-y-4">
             <button
-              onClick={() => setVista("mapa")}
+              onClick={volverHabitaciones}
               className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors"
             >
-              ← Volver al Mapa de Habitaciones
+              ← Volver a Habitaciones
             </button>
             <DirectorioHabitaciones
               habitaciones={habitaciones}
@@ -194,24 +194,12 @@ export default function Home() {
 
         {vista === "reservas" && (
           <div className="space-y-6">
-            <button
-              onClick={() => setVista("mapa")}
-              className="text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 transition-colors"
-            >
-              ← Volver al mapa de habitaciones
-            </button>
             <VistaReservas />
           </div>
         )}
 
         {vista === "registros" && (
           <div className="space-y-6">
-            <button
-              onClick={() => setVista("mapa")}
-              className="text-[10px] font-black uppercase text-slate-500"
-            >
-              ← Volver al mapa
-            </button>
             <PanelRegistrosHoy />
           </div>
         )}
@@ -219,31 +207,31 @@ export default function Home() {
         {vista === "estadoestancias" && (
           <div className="space-y-6">
             <button
-              onClick={() => setVista("mapa")}
+              onClick={volverHabitaciones}
               className="text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 transition-colors"
             >
-              ← Volver al mapa de habitaciones
+              ← Volver a Habit++aciones
             </button>
             <EstadoEstancias
               hab={habSeleccionada}
               usuario={usuarioActivo}
-              onClose={() => setVista("mapa")}
+              onClose={volverHabitaciones}
               onSuccess={() => {
-                setVista("mapa");
+                volverHabitaciones();
                 cargarHabitaciones();
               }}
             />
           </div>
         )}
 
-        {/* 3. VISTA: CENTRO DE HISTORIALES (Incluye Historial de Hospedajes y Reg. de Clientes) */}
+        {/* 3. CENTRO DE HISTORIALES */}
         {vista === "centrohistorial" && (
           <div className="space-y-4">
             <button
-              onClick={() => setVista("mapa")}
+              onClick={volverHabitaciones}
               className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors"
             >
-              ← Volver al Mapa de Habitaciones
+              ← Volver a Habitaciones
             </button>
             <VistaCentroHistorial
               usuario={usuarioActivo}
@@ -255,7 +243,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* 4. VISTA: HISTORIAL DE HOSPEDAJES */}
+        {/* 4. HISTORIAL DE HOSPEDAJES */}
         {vista === "historialhospedajes" && (
           <div className="space-y-4">
             <button
@@ -264,12 +252,11 @@ export default function Home() {
             >
               ← Volver al Centro de Historiales
             </button>
-            <HistorialHospedajes usuario={usuarioActivo} />{" "}
-            {/* 👈 Aquí pasas el usuarioactivo */}
+            <HistorialHospedajes usuario={usuarioActivo} />
           </div>
         )}
 
-        {/* 5. VISTA: REGISTRO DE CLIENTES */}
+        {/* 5. REGISTRO DE CLIENTES */}
         {vista === "clientes" && (
           <div className="space-y-4">
             <button
@@ -285,37 +272,37 @@ export default function Home() {
         {vista === "historial" && (
           <div className="space-y-4">
             <button
-              onClick={() => setVista("mapa")}
+              onClick={volverHabitaciones}
               className="text-slate-500 font-black uppercase text-[10px] hover:text-slate-800"
             >
-              ← Volver al Mapa de habitaciones
+              ← Volver a Habitaciones
             </button>
             <HistorialCajas />
           </div>
         )}
 
-        {/* 6. VISTA: CONTROL DE CAJA Y TURNOS */}
+        {/* 6. CONTROL DE CAJA Y TURNOS */}
+        {/* ADMIN CAJA */}
+        {vista === "admin_caja" && (
+          <div className="space-y-4">
+            <PanelCaja usuario={usuarioActivo} />
+          </div>
+        )}
+
+        {/* CAJA (VENTANA INTEGRADA) */}
         {vista === "caja" && (
           <div className="space-y-4">
-            <button
-              onClick={() => setVista("mapa")}
-              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors"
-            >
-              ← Volver al Mapa de Habitaciones
-            </button>
-            <PanelCaja usuario={usuarioActivo} />
+            <GestionCaja
+              usuario={usuarioActivo}
+              onClose={volverHabitaciones}
+              onCajaChange={() => verificarEstadoCaja()}
+            />
           </div>
         )}
 
         {/* Vistas de Finanzas */}
         {vista === "finanzas" && (
-          <div className="p-8">
-            <button
-              onClick={() => setVista("mapa")}
-              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors"
-            >
-              ← Volver al mapa
-            </button>
+          <div className="p-4 sm:p-8">
             <VistaFinanzas
               usuario={usuarioActivo}
               onSelect={(v) => setVista(v)}
@@ -324,7 +311,7 @@ export default function Home() {
         )}
 
         {vista === "egresos" && (
-          <div className="p-8">
+          <div className="p-4 sm:p-8">
             <button
               onClick={() => setVista("finanzas")}
               className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors"
@@ -336,7 +323,7 @@ export default function Home() {
         )}
 
         {vista === "ingresos" && (
-          <div className="p-8">
+          <div className="p-4 sm:p-8">
             <button
               onClick={() => setVista("finanzas")}
               className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors mb-4"
@@ -351,7 +338,7 @@ export default function Home() {
           <div className="space-y-4">
             <button
               onClick={() => setVista("finanzas")}
-              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] ml-8 mt-8"
+              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] ml-4 sm:ml-8 mt-4 sm:mt-8"
             >
               ← Volver a Finanzas
             </button>
@@ -359,16 +346,10 @@ export default function Home() {
           </div>
         )}
 
-        {/* 7. VISTA: CAJA CHICA */}
+        {/* 7. CAJA CHICA */}
         {vista === "cajachica" && (
           <div className="min-h-screen w-full bg-slate-50 p-6 md:p-12 animate-in fade-in duration-500">
             <div className="max-w-7xl mx-auto space-y-6">
-              <button
-                onClick={() => setVista("mapa")}
-                className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-all hover:-translate-x-1"
-              >
-                ← Volver al Mapa de habitaciones
-              </button>
               <CajaChica usuarioActual={usuarioActivo} />
             </div>
           </div>
@@ -377,10 +358,10 @@ export default function Home() {
         {vista === "datos" && (
           <div className="space-y-4">
             <button
-              onClick={() => setVista("mapa")}
+              onClick={volverHabitaciones}
               className="text-slate-500 font-black uppercase text-[10px] hover:text-slate-800"
             >
-              ← Volver al Mapa de Habitaciones
+              ← Volver a Habitaciones
             </button>
             <ReportesFinancieros />
           </div>
