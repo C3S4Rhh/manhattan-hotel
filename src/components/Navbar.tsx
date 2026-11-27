@@ -42,6 +42,7 @@ function CambiarPasswordModal({ onClose }: { onClose: () => void }) {
           className="w-full p-3 sm:p-4 bg-slate-100 rounded-2xl mb-4 font-bold outline-none border-2 border-slate-100 focus:border-blue-500 text-sm"
           onChange={(e) => setPassword(e.target.value)}
         />
+        
         <div className="flex gap-2">
           <button
             onClick={onClose}
