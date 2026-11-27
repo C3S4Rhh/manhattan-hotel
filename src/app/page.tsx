@@ -129,7 +129,7 @@ export default function Home() {
       />
 
       <div className="p-4 sm:p-8">
-        {/* 0. VISTA INICIO */}
+        {/* 0.VISTA INICIO */}
         {vista === "inicio" && (
           <VistaInicio
             usuario={usuarioActivo}
