@@ -346,7 +346,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* 7. CAJA CHICA */}
+        {/* 7.  CAJA CHICA */}
         {vista === "cajachica" && (
           <div className="min-h-screen w-full bg-slate-50 p-6 md:p-12 animate-in fade-in duration-500">
             <div className="max-w-7xl mx-auto space-y-6">
