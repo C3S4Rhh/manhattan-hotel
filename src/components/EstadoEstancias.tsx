@@ -15,114 +15,528 @@ export function EstadoEstancias({
 }) {
   const [cargando, setCargando] = useState(true);
   const [registro, setRegistro] = useState<any>(null);
+  const [reservaVinculada, setReservaVinculada] = useState<any>(null);
   const [clientes, setClientes] = useState<any[]>([]);
+  const [movimientosCaja, setMovimientosCaja] = useState<any[]>([]);
   const [historialDias, setHistorialDias] = useState<any[]>([]);
+  const [habitacionesVinculadas, setHabitacionesVinculadas] = useState<string[]>([]);
 
   const displayResponsable =
     usuario?.nombre || usuario?.user_metadata?.nombre || "admin";
 
   useEffect(() => {
-    cargarDetallesHospedaje();
-  }, [hab?.id]);
+    if (hab?.id || hab?.hospedajeId) {
+      cargarDetallesEstancia();
+    }
+  }, [hab?.id, hab?.hospedajeId]);
 
-  const cargarDetallesHospedaje = async () => {
+  const obtenerFechaClave = (valorFecha: any) => {
+    if (!valorFecha) return "";
+    const d = new Date(valorFecha);
+    if (Number.isNaN(d.getTime())) return String(valorFecha).slice(0, 10);
+    return d.toISOString().split("T")[0];
+  };
+
+  const cargarDetallesEstancia = async () => {
+    if (!hab?.id && !hab?.hospedajeId) return;
     setCargando(true);
     try {
-      // 1. Obtener el hospedaje activo de la habitación usando id_habitacion
-      const { data: hospedajeData, error: hospError } = await supabase
+      // 1. Hospedaje específico (si viene desde historial) o activo de la habitación
+      let consultaHospedaje = supabase
         .from("hospedajes")
         .select(`
-          *,
+          id,
+          id_habitacion,
+          nombre_huesped,
+          empresa,
+          nro_pax,
+          fecha_ingreso,
+          hora_ingreso,
+          fecha_salida,
+          hora_salida,
+          recepcionista,
+          responsable,
+          precio_acordado,
+          a_cuenta,
+          saldo_total,
+          observaciones,
+          estado,
+          id_usuario,
           medios_dias_extra,
           descuento_monto,
-          observaciones,
-          fecha_ingreso,
-          cantidad_dias
+          cantidad_dias,
+          responsable_ultimo_cambio,
+          ultima_modificacion_at
+        `);
+
+      if (hab?.hospedajeId) {
+        consultaHospedaje = consultaHospedaje.eq("id", hab.hospedajeId);
+      } else {
+        consultaHospedaje = consultaHospedaje
+          .eq("id_habitacion", hab.id)
+          .eq("estado", "activo");
+      }
+
+      const { data: hospedajeData, error: hospError } =
+        await consultaHospedaje.maybeSingle();
+
+      if (hospError) {
+        console.error("Error al consultar hospedajes:", hospError.message);
+      }
+
+      if (!hospedajeData) {
+        setRegistro(null);
+        setReservaVinculada(null);
+        setClientes([]);
+        setMovimientosCaja([]);
+        setHistorialDias([]);
+        setHabitacionesVinculadas([]);
+        return;
+      }
+
+      setRegistro(hospedajeData);
+
+      const habIdReferencia = hab?.id || hospedajeData.id_habitacion;
+
+      // 2. Cambios de habitación asociados a este hospedaje
+      const { data: cambiosData } = await supabase
+        .from("cambios_habitacion")
+        .select(`
+          id,
+          hospedaje_id,
+          habitacion_anterior_id,
+          habitacion_nueva_id,
+          fecha_cambio
         `)
-        .eq("id_habitacion", hab.id)
-        .eq("estado", "activo")
-        .maybeSingle();
+        .eq("hospedaje_id", hospedajeData.id)
+        .order("fecha_cambio", { ascending: true });
 
-      if (hospError) throw hospError;
+      const idsHabitacionesSet = new Set<string>();
+      if (habIdReferencia) idsHabitacionesSet.add(String(habIdReferencia));
+      if (hospedajeData.id_habitacion) {
+        idsHabitacionesSet.add(String(hospedajeData.id_habitacion));
+      }
+      (cambiosData || []).forEach((c: any) => {
+        if (c.habitacion_anterior_id) idsHabitacionesSet.add(String(c.habitacion_anterior_id));
+        if (c.habitacion_nueva_id) idsHabitacionesSet.add(String(c.habitacion_nueva_id));
+      });
 
-      if (hospedajeData) {
-        setRegistro(hospedajeData);
+      const idsHabitaciones = Array.from(idsHabitacionesSet);
+      setHabitacionesVinculadas(idsHabitaciones);
 
-        // 2. Obtener clientes asociados mediante detalle_hospedaje_huespedes
-        const { data: detallesHuespedes } = await supabase
-          .from("detalle_hospedaje_huespedes")
-          .select(`
-            id,
-            estado,
-            fecha_salida_individual,
-            created_at,
-            clientes (
-              nombre,
-              documento
+      const { data: habsData } = await supabase
+        .from("habitaciones")
+        .select("id, numero, precio_base")
+        .in("id", idsHabitaciones);
+
+      const mapaHabitaciones: Record<string, string> = {};
+      const numerosHabitaciones: string[] = [];
+      let precioBaseRef = Number(hab?.precio_base || 0);
+
+      (habsData || []).forEach((h: any) => {
+        if (h?.id) mapaHabitaciones[h.id] = String(h.numero);
+        if (h?.numero) numerosHabitaciones.push(String(h.numero));
+        if (!precioBaseRef && h?.precio_base) precioBaseRef = Number(h.precio_base);
+      });
+      if (hab?.numero && !numerosHabitaciones.includes(String(hab.numero))) {
+        numerosHabitaciones.push(String(hab.numero));
+      }
+
+      // 3. Buscar reserva relacionada para conocer monto_adelanto real
+      const { data: reservasCandidatas } = await supabase
+        .from("reservas")
+        .select(`
+          id,
+          id_habitacion,
+          huesped_nombre,
+          fecha_inicio,
+          fecha_fin,
+          estado,
+          monto_adelanto,
+          monto_total,
+          nombre_encargado,
+          usuario_id
+        `)
+        .in("id_habitacion", idsHabitaciones)
+        .order("created_at", { ascending: false });
+
+      const nombreHuespedNorm = (hospedajeData.nombre_huesped || "")
+        .toLowerCase()
+        .trim();
+
+      const reservaMatch =
+        (reservasCandidatas || []).find((r: any) => {
+          const rNombre = String(r.huesped_nombre || "").toLowerCase().trim();
+          const coincideNombre =
+            !nombreHuespedNorm ||
+            !rNombre ||
+            rNombre.includes(nombreHuespedNorm) ||
+            nombreHuespedNorm.includes(rNombre);
+          return (
+            coincideNombre &&
+            ["alojada", "ocupada", "checkin_realizado", "confirmada", "pendiente", "finalizada"].includes(
+              String(r.estado || "").toLowerCase()
             )
-          `)
-          .eq("id_hospedaje", hospedajeData.id);
+          );
+        }) || null;
 
-        if (detallesHuespedes) {
-          setClientes(detallesHuespedes);
+      setReservaVinculada(reservaMatch);
+
+      // 4. Clientes vinculados al hospedaje vía detalle_hospedaje_huespedes
+      const { data: detallesHuespedes } = await supabase
+        .from("detalle_hospedaje_huespedes")
+        .select(`
+          id,
+          estado,
+          fecha_salida_individual,
+          created_at,
+          clientes (
+            id,
+            nombre,
+            documento,
+            celular
+          )
+        `)
+        .eq("id_hospedaje", hospedajeData.id);
+
+      setClientes(detallesHuespedes || []);
+
+      // 5. Catálogo de usuarios para resolver id_usuario -> nombre
+      const { data: usuariosData } = await supabase
+        .from("usuarios")
+        .select("id, nombre, rol");
+
+      const mapaUsuarios: Record<string, string> = {};
+      (usuariosData || []).forEach((u: any) => {
+        if (u?.id) mapaUsuarios[u.id] = u.nombre;
+      });
+
+      // 6. Consultar movimientos de caja por hospedaje, reserva, habitación o huésped
+      const filtrosMov: string[] = [
+        `id_hospedaje.eq.${hospedajeData.id}`,
+        ...idsHabitaciones.map((idH) => `id_habitacion.eq.${idH}`),
+        ...numerosHabitaciones.map((nro) => `nro_habitacion.eq.${nro}`),
+      ];
+      if (reservaMatch?.id) {
+        filtrosMov.push(`id_reserva.eq.${reservaMatch.id}`);
+      }
+      if (hospedajeData.nombre_huesped?.trim()) {
+        filtrosMov.push(
+          `huesped_referencia.ilike.%${hospedajeData.nombre_huesped.trim()}%`
+        );
+      }
+
+      const { data: movimientosRaw, error: movError } = await supabase
+        .from("caja_movimientos")
+        .select(`
+          id,
+          id_hospedaje,
+          id_sesion,
+          id_usuario,
+          id_check_in,
+          id_habitacion,
+          nro_habitacion,
+          fecha,
+          tipo_movimiento,
+          categoria,
+          monto_total,
+          monto_a_cuenta,
+          monto_saldo,
+          monto_efectivo,
+          monto_qr,
+          huesped_referencia,
+          observaciones,
+          cantidad_dias,
+          id_reserva,
+          monto_reserva,
+          usuarios (
+            nombre
+          )
+        `)
+        .or(filtrosMov.join(","))
+        .eq("tipo_movimiento", "ingreso")
+        .order("fecha", { ascending: true });
+
+      if (movError) {
+        console.error("Error al consultar caja_movimientos:", movError.message);
+      }
+
+      const inicioEstanciaMs = hospedajeData.fecha_ingreso
+        ? new Date(hospedajeData.fecha_ingreso).getTime() - 24 * 60 * 60 * 1000
+        : 0;
+      const finEstanciaMs = hospedajeData.fecha_salida
+        ? new Date(hospedajeData.fecha_salida).getTime() + 12 * 60 * 60 * 1000
+        : Number.POSITIVE_INFINITY;
+
+      const adelantoReserva = reservaMatch
+        ? Number(reservaMatch.monto_adelanto || 0)
+        : null;
+
+      const movimientosSinDuplicados: any[] = [];
+      const vistosFirma = new Set<string>();
+
+      (movimientosRaw || []).forEach((m: any) => {
+        const ligadoDirectoHospedaje =
+          m.id_hospedaje && String(m.id_hospedaje) === String(hospedajeData.id);
+        const ligadoDirectoReserva =
+          reservaMatch?.id &&
+          m.id_reserva &&
+          String(m.id_reserva) === String(reservaMatch.id);
+
+        if (!ligadoDirectoHospedaje && !ligadoDirectoReserva) {
+          const fechaMovMs = m.fecha ? new Date(m.fecha).getTime() : 0;
+          if (inicioEstanciaMs && fechaMovMs < inicioEstanciaMs) return;
+          if (fechaMovMs > finEstanciaMs) return;
+
+          const enHabVinculada =
+            (m.id_habitacion && idsHabitaciones.includes(String(m.id_habitacion))) ||
+            (m.nro_habitacion && numerosHabitaciones.includes(String(m.nro_habitacion)));
+
+          const coincideNombre =
+            nombreHuespedNorm &&
+            m.huesped_referencia &&
+            (String(m.huesped_referencia).toLowerCase().trim().includes(nombreHuespedNorm) ||
+              nombreHuespedNorm.includes(String(m.huesped_referencia).toLowerCase().trim()));
+
+          if (!enHabVinculada && !coincideNombre) return;
         }
 
-        // 3. Cálculo de días: cantidad_dias base + días extra (medios_dias_extra o dias_extra)
-        const fechaIngresoBase = hospedajeData.fecha_ingreso 
-          ? new Date(hospedajeData.fecha_ingreso) 
-          : new Date();
+        const esMovimientoReserva =
+          Boolean(m.id_reserva) ||
+          String(m.categoria || "").toLowerCase().includes("reserva");
 
-        const diasBase = Number(hospedajeData.cantidad_dias || 1);
-        const diasExtra = Number(hospedajeData.medios_dias_extra || hospedajeData.dias_extra || 0);
-        const totalDias = diasBase + diasExtra;
-        
-        // Precio unitario por día basado en el precio acordado total y la cantidad de días base
-        const precioAcordadoTotal = Number(hospedajeData.precio_acordado || hab?.precio_base || 150);
-        const precioUnitarioDia = diasBase > 0 ? precioAcordadoTotal / diasBase : precioAcordadoTotal;
+        let montoCobrado = Number(
+          m.monto_a_cuenta > 0
+            ? m.monto_a_cuenta
+            : esMovimientoReserva && Number(m.monto_reserva || 0) > 0
+              ? m.monto_reserva
+              : m.monto_total || 0
+        );
 
-        // Descuento total aplicado que se distribuirá o restará en los saldos diarios
-        let descuentoRestante = Number(hospedajeData.descuento_monto || 0);
-        let montoACuentaRestante = Number(hospedajeData.a_cuenta || 0);
+        if (esMovimientoReserva && adelantoReserva === 0 && !ligadoDirectoHospedaje) {
+          return;
+        }
+        if (esMovimientoReserva && adelantoReserva === 0 && Number(m.monto_a_cuenta || 0) === 0) {
+          montoCobrado = 0;
+        }
 
-        const filasGeneradas = Array.from({ length: totalDias }, (_, index) => {
-          const fechaDia = new Date(fechaIngresoBase);
-          fechaDia.setDate(fechaIngresoBase.getDate() + index);
+        if (montoCobrado <= 0) return;
 
-          // Aplicar adelanto (a cuenta) día por día
-          let pagadoEsteDia = 0;
-          if (montoACuentaRestante > 0) {
-            pagadoEsteDia = Math.min(montoACuentaRestante, precioUnitarioDia);
-            montoACuentaRestante -= pagadoEsteDia;
-          }
+        const fechaDiaStr = obtenerFechaClave(m.fecha) || "sin-fecha";
+        const firma = `${fechaDiaStr}|${montoCobrado.toFixed(2)}|${m.id_usuario || ""}`;
 
-          // Aplicar descuento día por día hasta agotarlo
-          let descuentoEsteDia = 0;
-          if (descuentoRestante > 0) {
-            descuentoEsteDia = Math.min(descuentoRestante, precioUnitarioDia - pagadoEsteDia);
-            descuentoRestante -= descuentoEsteDia;
-          }
+        if (vistosFirma.has(firma)) {
+          return;
+        }
+        vistosFirma.add(firma);
 
-          // Saldo total del día = Precio - Lo pagado - El descuento aplicado
-          const saldoDia = precioUnitarioDia - pagadoEsteDia - descuentoEsteDia;
+        const nombreDesdeJoin = Array.isArray(m.usuarios)
+          ? m.usuarios[0]?.nombre
+          : m.usuarios?.nombre;
 
-          return {
-            id: index + 1,
-            fecha: fechaDia.toISOString().split("T")[0],
-            numPersonas: hospedajeData.nro_pax || 1,
-            precioHabitacion: precioUnitarioDia,
-            aCuenta: pagadoEsteDia,
-            descuentoDia: descuentoEsteDia,
-            saldoTotalDia: saldoDia > 0 ? saldoDia : 0,
-            responsableCobro: hospedajeData.responsable || displayResponsable,
-          };
+        const cajeroNombre =
+          nombreDesdeJoin ||
+          (m.id_usuario && mapaUsuarios[m.id_usuario]) ||
+          hospedajeData.responsable ||
+          displayResponsable;
+
+        const habOrigen =
+          (m.id_habitacion && mapaHabitaciones[m.id_habitacion]) ||
+          m.nro_habitacion ||
+          hab?.numero;
+
+        movimientosSinDuplicados.push({
+          ...m,
+          montoCobrado,
+          cajeroNombre,
+          habOrigen,
+          fechaClave: obtenerFechaClave(m.fecha),
         });
+      });
 
-        setHistorialDias(filasGeneradas);
-      } else {
-        setRegistro(null);
-        setClientes([]);
-        setHistorialDias([]);
+      setMovimientosCaja(movimientosSinDuplicados);
+
+      // 7. Cálculo diario alineado a cada movimiento y fecha
+      const fechaIngresoBase = hospedajeData.fecha_ingreso
+        ? new Date(hospedajeData.fecha_ingreso)
+        : new Date();
+
+      const diasBase = Math.max(1, Number(hospedajeData.cantidad_dias || 1));
+      const diasExtra = Number(hospedajeData.medios_dias_extra || 0);
+      const totalFilas = Math.max(1, Math.ceil(diasBase + diasExtra));
+
+      const precioUnitarioDia = Number(
+        hospedajeData.precio_acordado ||
+          reservaMatch?.monto_total ||
+          precioBaseRef ||
+          150
+      );
+
+      const descuentoTotal = Number(hospedajeData.descuento_monto || 0);
+      const responsableRespaldo =
+        (hospedajeData.id_usuario && mapaUsuarios[hospedajeData.id_usuario]) ||
+        hospedajeData.responsable ||
+        hospedajeData.recepcionista ||
+        displayResponsable;
+
+      // Agrupar pagos por fecha clave y guardar sobrantes/pagos sin fecha exacta
+      const pagosPorFecha = new Map<string, { restante: number; cajero: string }[]>();
+      const pagosSobrantes: { restante: number; cajero: string }[] = [];
+
+      movimientosSinDuplicados.forEach((m) => {
+        const entrada = {
+          restante: Number(m.montoCobrado || 0),
+          cajero: m.cajeroNombre,
+        };
+        if (m.fechaClave) {
+          const lista = pagosPorFecha.get(m.fechaClave) || [];
+          lista.push(entrada);
+          pagosPorFecha.set(m.fechaClave, lista);
+        } else {
+          pagosSobrantes.push(entrada);
+        }
+      });
+
+      let descuentoRestante = descuentoTotal;
+
+      // Primera pasada: asignar pagos que coinciden con la fecha del día
+      const filasGeneradas = Array.from({ length: totalFilas }, (_, index) => {
+        const fechaDia = new Date(fechaIngresoBase);
+        fechaDia.setDate(fechaIngresoBase.getDate() + index);
+        const fechaClaveDia = fechaDia.toISOString().split("T")[0];
+
+        let pagadoEsteDia = 0;
+        const cajerosEsteDia: string[] = [];
+
+        const colaDia = pagosPorFecha.get(fechaClaveDia) || [];
+        while (pagadoEsteDia < precioUnitarioDia && colaDia.length > 0) {
+          const pagoActual = colaDia[0];
+          const faltaCubrir = precioUnitarioDia - pagadoEsteDia;
+          const aporte = Math.min(pagoActual.restante, faltaCubrir);
+
+          if (aporte > 0) {
+            pagadoEsteDia += aporte;
+            pagoActual.restante -= aporte;
+            if (pagoActual.cajero && !cajerosEsteDia.includes(pagoActual.cajero)) {
+              cajerosEsteDia.push(pagoActual.cajero);
+            }
+          }
+
+          if (pagoActual.restante <= 0.001) {
+            colaDia.shift();
+          }
+        }
+
+        // Si sobró dinero en este día (por ejemplo un pago mayor al precio del día), lo pasamos a sobrantes
+        while (colaDia.length > 0) {
+          const extra = colaDia.shift()!;
+          if (extra.restante > 0.001) {
+            pagosSobrantes.push(extra);
+          }
+        }
+
+        return {
+          id: index + 1,
+          fecha: fechaClaveDia,
+          numPersonas: hospedajeData.nro_pax || 1,
+          precioHabitacion: precioUnitarioDia,
+          aCuenta: pagadoEsteDia,
+          descuentoDia: 0,
+          saldoTotalDia: Math.max(0, precioUnitarioDia - pagadoEsteDia),
+          responsableCobro:
+            cajerosEsteDia.length > 0 ? cajerosEsteDia.join(", ") : "Sin cobro",
+          cajerosLista: cajerosEsteDia,
+        };
+      });
+
+      // También recolectar pagos de fechas fuera de las filas generadas (ej. 2026-11-26 en una estancia de 1 día)
+      const fechasFilasSet = new Set(filasGeneradas.map((f) => f.fecha));
+      pagosPorFecha.forEach((lista, fechaKey) => {
+        if (!fechasFilasSet.has(fechaKey)) {
+          lista.forEach((item) => {
+            if (item.restante > 0.001) {
+              pagosSobrantes.push(item);
+            }
+          });
+        }
+      });
+
+      // Segunda pasada: distribuir pagos sobrantes en días que aún tengan saldo pendiente
+      for (let i = 0; i < filasGeneradas.length && pagosSobrantes.length > 0; i++) {
+        const fila = filasGeneradas[i];
+        let huecoDia = Math.max(0, fila.precioHabitacion - fila.aCuenta);
+
+        while (huecoDia > 0.001 && pagosSobrantes.length > 0) {
+          const pagoExtra = pagosSobrantes[0];
+          const aporte = Math.min(pagoExtra.restante, huecoDia);
+
+          if (aporte > 0) {
+            fila.aCuenta += aporte;
+            pagoExtra.restante -= aporte;
+            huecoDia -= aporte;
+            if (pagoExtra.cajero && !fila.cajerosLista.includes(pagoExtra.cajero)) {
+              fila.cajerosLista.push(pagoExtra.cajero);
+            }
+          }
+
+          if (pagoExtra.restante <= 0.001) {
+            pagosSobrantes.shift();
+          }
+        }
+
+        fila.responsableCobro =
+          fila.cajerosLista.length > 0 ? fila.cajerosLista.join(", ") : "Sin cobro";
       }
+
+      // Tercera pasada: aplicar descuento y calcular saldo final de cada fila
+  // Dentro de cargarDetallesEstancia, al construir filasFinales:
+      const filasFinales = filasGeneradas.map((fila, idx) => {
+        let descuentoEsteDia = 0;
+        const pendienteAntesDesc = Math.max(0, fila.precioHabitacion - fila.aCuenta);
+
+        if (descuentoRestante > 0 && pendienteAntesDesc > 0) {
+          descuentoEsteDia = Math.min(descuentoRestante, pendienteAntesDesc);
+          descuentoRestante -= descuentoEsteDia;
+        }
+
+        // Si existe un movimiento de caja exacto asociado a este tramo/día (ej. 250 Bs. en la segunda fila)
+        // y el pago del día es menor al precio base, usamos ese monto como referencia de la fila
+        const movCorrespondiente = movimientosSinDuplicados[idx];
+        const montoMovimientoTramo = movCorrespondiente
+          ? Number(movCorrespondiente.montoCobrado || 0)
+          : 0;
+
+        const precioFilaAjustado =
+          fila.aCuenta > 0 &&
+          fila.aCuenta < fila.precioHabitacion &&
+          montoMovimientoTramo > 0 &&
+          Math.abs(montoMovimientoTramo - fila.aCuenta) < 0.01
+            ? montoMovimientoTramo
+            : fila.precioHabitacion;
+
+        const saldoDia = Math.max(
+          0,
+          precioFilaAjustado - fila.aCuenta - descuentoEsteDia
+        );
+
+        return {
+          id: fila.id,
+          fecha: fila.fecha,
+          numPersonas: fila.numPersonas,
+          precioHabitacion: precioFilaAjustado,
+          aCuenta: fila.aCuenta,
+          descuentoDia: descuentoEsteDia,
+          saldoTotalDia: saldoDia,
+          responsableCobro:
+            fila.aCuenta > 0
+              ? fila.responsableCobro
+              : descuentoEsteDia > 0
+                ? `${responsableRespaldo} (Desc.)`
+                : "Sin cobro",
+        };
+      });
+
+      setHistorialDias(filasFinales);
     } catch (error) {
       console.error("Error al cargar detalles de la estancia:", error);
     } finally {
@@ -130,39 +544,27 @@ export function EstadoEstancias({
     }
   };
 
-  // Función para aumentar otra fila si el cliente decide quedarse otro día
-  const agregarOtroDiaEstancia = async () => {
-    if (!registro) return;
-    
-    const diasActualesExtra = Number(registro.medios_dias_extra || registro.dias_extra || 0);
-    const nuevosDiasExtra = diasActualesExtra + 1;
-    const precioBaseUnitario = (Number(registro.precio_acordado) || 150) / (Number(registro.cantidad_dias) || 1);
-    const nuevoPrecioAcordado = Number(registro.precio_acordado || 0) + precioBaseUnitario;
-
-    const { error } = await supabase
-      .from("hospedajes")
-      .update({
-        medios_dias_extra: nuevosDiasExtra,
-        precio_acordado: nuevoPrecioAcordado
-      })
-      .eq("id", registro.id);
-
-    if (!error) {
-      cargarDetallesHospedaje();
-      onSuccess();
-    } else {
-      alert("Error al agregar día extra: " + error.message);
-    }
-  };
-
-  // Cálculo del total ya pagado sumando la columna 'aCuenta' de todas las filas del historial
-  const totalYaPagado = historialDias.reduce((acc, curr) => acc + Number(curr.aCuenta || 0), 0);
+  const totalCajaVinculado = movimientosCaja.reduce(
+    (acc, m) => acc + Number(m.montoCobrado || 0),
+    0
+  );
+  const descuentoAplicado = Number(registro?.descuento_monto || 0);
+  const totalYaPagado = historialDias.reduce(
+    (acc, curr) => acc + Number(curr.aCuenta || 0),
+    0
+  );
+  const saldoPendienteTotal = historialDias.reduce(
+    (acc, curr) => acc + Number(curr.saldoTotalDia || 0),
+    0
+  );
 
   if (cargando) {
     return (
       <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
         <div className="bg-white p-8 rounded-3xl text-center">
-          <p className="font-bold text-slate-500 uppercase text-xs">Cargando estado de la estancia...</p>
+          <p className="font-bold text-slate-500 uppercase text-xs">
+            Cargando datos financieros...
+          </p>
         </div>
       </div>
     );
@@ -171,16 +573,26 @@ export function EstadoEstancias({
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[100] flex items-center justify-center p-4">
       <div className="bg-white rounded-[32px] w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        
-        {/* Header con diseño original en slate-950 */}
+        {/* Header */}
         <div className="bg-slate-950 p-6 text-white shrink-0 flex justify-between items-center">
           <div>
             <p className="text-[10px] font-bold text-blue-400 uppercase tracking-[0.3em]">
-              Estado de Estancias
+              Estado de Estancias y Caja
             </p>
             <h2 className="text-2xl font-black italic">
               HABITACIÓN #{hab?.numero}
             </h2>
+            {habitacionesVinculadas.length > 1 && (
+              <p className="text-[10px] text-amber-300 font-semibold mt-0.5">
+                Incluye historial de cambio de habitación ({habitacionesVinculadas.length} habitaciones)
+              </p>
+            )}
+            {reservaVinculada && (
+              <p className="text-[10px] text-slate-300 mt-0.5">
+                Origen: Reserva ({reservaVinculada.estado}) · Adelanto inicial: Bs.{" "}
+                {Number(reservaVinculada.monto_adelanto || 0).toFixed(2)}
+              </p>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -192,105 +604,156 @@ export function EstadoEstancias({
 
         {/* Contenido scrolleable */}
         <div className="p-6 space-y-6 overflow-y-auto">
-
-          {/* Bloque 1: Detalles de Check-In y Check-Out */}
+          {/* Check-In / Check-Out */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            
-            {/* Detalles Check-In */}
             <div className="bg-emerald-50/60 border border-emerald-100 p-4 rounded-2xl space-y-2">
               <span className="text-[10px] font-black text-emerald-700 uppercase tracking-wider block">
-                📥 Detalles de Check-In
+                📥 Check-In y Huéspedes
               </span>
               <div className="text-xs space-y-1 text-slate-700 font-medium">
                 {clientes.length > 0 ? (
-                  clientes.map((c, i) => {
-                    const horaRegistro = c.created_at 
-                      ? new Date(c.created_at).toLocaleTimeString("es-BO", { hour: '2-digit', minute: '2-digit', hour12: true })
-                      : (registro?.fecha_ingreso ? new Date(registro.fecha_ingreso).toLocaleTimeString("es-BO", { hour: '2-digit', minute: '2-digit', hour12: true }) : "-");
-                    
-                    return (
-                      <div key={c.id || i} className={i > 0 ? "mt-2 pt-2 border-t border-emerald-200/50" : ""}>
-                        <p><strong className="text-slate-900">Nombre:</strong> {c.clientes?.nombre || "Sin registrar"}</p>
-                        <p><strong className="text-slate-900">Doc:</strong> {c.clientes?.documento || "S/N"}</p>
-                        <p className="text-[11px] text-emerald-800 font-semibold mt-0.5">
-                          🕒 Hora de registro: {horaRegistro}
-                        </p>
-                      </div>
-                    );
-                  })
+                  clientes.map((c, i) => (
+                    <div
+                      key={c.id || i}
+                      className={
+                        i > 0 ? "mt-2 pt-2 border-t border-emerald-200/50" : ""
+                      }
+                    >
+                      <p>
+                        <strong className="text-slate-900">Nombre:</strong>{" "}
+                        {c.clientes?.nombre || "Sin registrar"}
+                      </p>
+                      <p>
+                        <strong className="text-slate-900">Doc:</strong>{" "}
+                        {c.clientes?.documento || "S/N"}
+                      </p>
+                    </div>
+                  ))
                 ) : (
-                  <div>
-                    <p><strong className="text-slate-900">Nombres:</strong> {registro?.nombre_huesped || "Sin registrar"}</p>
-                    <p><strong className="text-slate-900">Fecha y Hora:</strong> {registro?.fecha_ingreso ? new Date(registro.fecha_ingreso).toLocaleString("es-BO", { hour12: true }) : "-"}</p>
-                  </div>
+                  <p>
+                    <strong className="text-slate-900">Nombres:</strong>{" "}
+                    {registro?.nombre_huesped || "Sin registrar"}
+                  </p>
                 )}
-                <p className="pt-1"><strong className="text-slate-900">Responsable Ingreso:</strong> {registro?.responsable || displayResponsable}</p>
+                <p className="pt-1">
+                  <strong className="text-slate-900">Responsable Check-In:</strong>{" "}
+                  {registro?.responsable ||
+                    registro?.recepcionista ||
+                    displayResponsable}
+                </p>
               </div>
             </div>
 
-            {/* Detalles Check-Out */}
             <div className="bg-rose-50/60 border border-rose-100 p-4 rounded-2xl space-y-2">
               <span className="text-[10px] font-black text-rose-700 uppercase tracking-wider block">
-                📤 Detalles de Check-Out
+                📤 Estado y Salida
               </span>
               <div className="text-xs space-y-1 text-slate-700 font-medium">
-                <p><strong className="text-slate-900">Estado Estancia:</strong> {registro?.estado || "activo"}</p>
-                <p><strong className="text-slate-900">Fecha/Hora Salida:</strong> {registro?.fecha_salida ? new Date(registro.fecha_salida).toLocaleString("es-BO", { hour12: true }) : "En curso"}</p>
-                <p><strong className="text-slate-900">Responsable Salida:</strong> {registro?.responsable_salida || "Pendiente de cierre"}</p>
+                <p>
+                  <strong className="text-slate-900">Estado Estancia:</strong>{" "}
+                  {registro?.estado || "activo"}
+                </p>
+                <p>
+                  <strong className="text-slate-900">Fecha Salida:</strong>{" "}
+                  {registro?.fecha_salida
+                    ? new Date(registro.fecha_salida).toLocaleString("es-BO")
+                    : "En curso"}
+                </p>
+                <p>
+                  <strong className="text-slate-900">Último Responsable:</strong>{" "}
+                  {registro?.responsable_ultimo_cambio ||
+                    registro?.responsable ||
+                    "Pendiente"}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Resumen Financiero con Caja y Descuento */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-blue-50/60 border border-blue-100 p-4 rounded-2xl flex flex-col justify-between">
+              <div>
+                <span className="text-[10px] font-black text-blue-700 uppercase tracking-wider block">
+                  💳 Movimientos en Caja
+                </span>
+                <p className="text-xs font-semibold text-slate-700 mt-1">
+                  {movimientosCaja.length} cobro(s) registrado(s).
+                </p>
+                {movimientosCaja.length > 0 && (
+                  <ul className="mt-2 space-y-1 text-[11px] text-slate-600">
+                    {movimientosCaja.map((m) => (
+                      <li key={m.id} className="flex justify-between gap-2">
+                        <span>
+                          {m.fecha
+                            ? new Date(m.fecha).toLocaleDateString("es-BO")
+                            : ""}{" "}
+                          · <strong>{m.cajeroNombre}</strong>
+                          {m.habOrigen && String(m.habOrigen) !== String(hab?.numero)
+                            ? ` (Hab. #${m.habOrigen})`
+                            : ""}
+                        </span>
+                        <span className="font-bold text-blue-700 shrink-0">
+                          Bs. {Number(m.montoCobrado).toFixed(2)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="bg-white px-4 py-2 rounded-xl border border-blue-200 shadow-sm text-right mt-3">
+                <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                  Total Caja Vinculado
+                </span>
+                <span className="text-sm font-black text-blue-600">
+                  Bs. {totalCajaVinculado.toFixed(2)}
+                </span>
               </div>
             </div>
 
-          </div>
-
-          {/* Bloque 1.5: Descuento / Adelanto Registrado y Total Ya Pagado */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {registro?.descuento_monto > 0 && (
-              <div className="bg-amber-50/60 border border-amber-200 p-4 rounded-2xl flex flex-col justify-between">
-                <div>
-                  <span className="text-[10px] font-black text-amber-700 uppercase tracking-wider block">
-                    💡 Descuento / Adelanto Registrado
-                  </span>
-                  <p className="text-xs font-semibold text-slate-700 mt-1">
-                    {registro?.observaciones || "Descuento aplicado correctamente a las cuotas diarias."}
-                  </p>
-                </div>
-                <div className="bg-white px-4 py-2 rounded-xl border border-amber-200 shadow-sm text-right mt-3">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase block">Descuento Aplicado</span>
-                  <span className="text-sm font-black text-amber-600">Bs. {registro?.descuento_monto}</span>
-                </div>
-              </div>
-            )}
-
-            <div className="bg-emerald-50/60 border border-emerald-200 p-4 rounded-2xl flex flex-col justify-between sm:col-span-1">
+            <div className="bg-amber-50/60 border border-amber-200 p-4 rounded-2xl flex flex-col justify-between">
               <div>
-                <span className="text-[10px] font-black text-emerald-700 uppercase tracking-wider block">
-                  💵 Total Ya Pagado (Adelantos / A Cuenta)
+                <span className="text-[10px] font-black text-amber-700 uppercase tracking-wider block">
+                  🏷️ Descuento Aplicado
                 </span>
                 <p className="text-xs font-semibold text-slate-700 mt-1">
-                  Suma total acumulada de los montos cubiertos en las cuotas diarias.
+                  Rebaja registrada en la estancia para cuadre.
+                </p>
+              </div>
+              <div className="bg-white px-4 py-2 rounded-xl border border-amber-200 shadow-sm text-right mt-3">
+                <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                  Descuento
+                </span>
+                <span className="text-sm font-black text-amber-600">
+                  Bs. {descuentoAplicado.toFixed(2)}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-emerald-50/60 border border-emerald-200 p-4 rounded-2xl flex flex-col justify-between">
+              <div>
+                <span className="text-[10px] font-black text-emerald-700 uppercase tracking-wider block">
+                  💵 Total Pagado y Saldo
+                </span>
+                <p className="text-xs font-semibold text-slate-700 mt-1">
+                  Saldo restante: <strong>Bs. {saldoPendienteTotal.toFixed(2)}</strong>
                 </p>
               </div>
               <div className="bg-white px-4 py-2 rounded-xl border border-emerald-200 shadow-sm text-right mt-3">
-                <span className="text-[9px] font-bold text-slate-400 uppercase block">Total Pagado</span>
-                <span className="text-sm font-black text-emerald-600">Bs. {totalYaPagado.toFixed(2)}</span>
+                <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                  Total Pagado
+                </span>
+                <span className="text-sm font-black text-emerald-600">
+                  Bs. {totalYaPagado.toFixed(2)}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Bloque 2: Tabla de Control Diario y Saldos */}
+          {/* Tabla de Control Diario */}
           <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <h3 className="text-xs font-black text-slate-500 uppercase tracking-widest">
-                Seguimiento de Días y Pagos
-              </h3>
-              {/*<button
-                type="button"
-                onClick={agregarOtroDiaEstancia}
-                className="bg-blue-600 text-white text-[10px] font-black px-3 py-1.5 rounded-xl uppercase tracking-wider hover:bg-blue-700 transition-all shadow-md"
-              >
-                + Quedarse otro día
-              </button>*/}
-            </div>
+            <h3 className="text-xs font-black text-slate-500 uppercase tracking-widest">
+              Seguimiento de Días y Saldos
+            </h3>
 
             <div className="border border-slate-100 rounded-2xl overflow-hidden shadow-sm">
               <table className="w-full text-left border-collapse">
@@ -301,14 +764,19 @@ export function EstadoEstancias({
                     <th className="p-3 text-right">Precio Hab.</th>
                     <th className="p-3 text-right">A Cuenta</th>
                     <th className="p-3 text-right">Saldo Total</th>
-                    <th className="p-3">Responsable Cobro</th>
+                    <th className="p-3">Responsable</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs font-medium text-slate-700">
                   {historialDias.map((fila, index) => (
-                    <tr key={fila.id || index} className="hover:bg-slate-50/50">
+                    <tr
+                      key={fila.id || index}
+                      className="hover:bg-slate-50/50"
+                    >
                       <td className="p-3 font-bold">{fila.fecha}</td>
-                      <td className="p-3 text-center font-bold text-blue-600">{fila.numPersonas} Pax</td>
+                      <td className="p-3 text-center font-bold text-blue-600">
+                        {fila.numPersonas} Pax
+                      </td>
                       <td className="p-3 text-right">
                         <input
                           type="number"
@@ -317,26 +785,42 @@ export function EstadoEstancias({
                             const val = Number(e.target.value);
                             const updated = [...historialDias];
                             updated[index].precioHabitacion = val;
-                            updated[index].saldoTotalDia = Math.max(0, val - updated[index].aCuenta - updated[index].descuentoDia);
+                            updated[index].saldoTotalDia = Math.max(
+                              0,
+                              val -
+                                updated[index].aCuenta -
+                                updated[index].descuentoDia
+                            );
                             setHistorialDias(updated);
                           }}
                           className="w-20 p-1 border rounded text-right font-bold text-xs"
                         />
                       </td>
                       <td className="p-3 text-right text-emerald-600 font-bold">
-                        {fila.aCuenta > 0 ? `${fila.aCuenta.toFixed(2)} Bs.` : "-"}
+                        {fila.aCuenta > 0
+                          ? `${fila.aCuenta.toFixed(2)} Bs.`
+                          : "-"}
                       </td>
-                      <td className={`p-3 text-right font-black ${fila.saldoTotalDia > 0 ? "text-rose-500" : "text-emerald-600"}`}>
-                        {fila.saldoTotalDia > 0 ? `${fila.saldoTotalDia.toFixed(2)} Bs.` : "Pagado (0.00 Bs.)"}
+                      <td
+                        className={`p-3 text-right font-black ${
+                          fila.saldoTotalDia > 0
+                            ? "text-rose-500"
+                            : "text-emerald-600"
+                        }`}
+                      >
+                        {fila.saldoTotalDia > 0
+                          ? `${fila.saldoTotalDia.toFixed(2)} Bs.`
+                          : "Pagado (0.00 Bs.)"}
                       </td>
-                      <td className="p-3 text-[10px] text-slate-500">{fila.responsableCobro}</td>
+                      <td className="p-3 text-[10px] text-slate-500 font-semibold">
+                        {fila.responsableCobro}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
-
         </div>
 
         {/* Footer */}
@@ -348,7 +832,6 @@ export function EstadoEstancias({
             Cerrar Vista
           </button>
         </div>
-
       </div>
     </div>
   );
