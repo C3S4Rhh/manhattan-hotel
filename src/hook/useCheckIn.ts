@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { useState, useEffect, useRef } from "react";
+import { supabase } from "@/lib/supabase";
 
 const calcularEdad = (fechaNacimiento: string): number => {
   if (!fechaNacimiento) return 0;
@@ -14,156 +14,312 @@ const calcularEdad = (fechaNacimiento: string): number => {
 };
 
 export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
-  const [numPersonas, setNumPersonas] = useState(1);
-  const [diasEstadia, setDiasEstadia] = useState(1);
-  const [huespedes, setHuespedes] = useState([
-    { nombre: '', documento: '', profesion: '', celular: '', nacionalidad: '', fecha_nacimiento: '', estado_civil: '' }
-  ]);
-  const [fechaIngreso, setFechaIngreso] = useState('');
-  const [precioFinal, setPrecioFinal] = useState(hab?.precio_base || 0);
-  
+  const reservaOrigen =
+    hab?.reserva_activa ?? hab?.reserva_proxima ?? hab?.prellenado_checkin ?? null;
+
+  const adelantoPrevioReserva = Number(reservaOrigen?.monto_adelanto || 0);
+  const tipoPagoReserva = String(reservaOrigen?.tipo_pago || "").toLowerCase();
+
+  const [numPersonas, setNumPersonas] = useState<number>(
+    Number(reservaOrigen?.nro_personas) > 0
+      ? Number(reservaOrigen.nro_personas)
+      : 1
+  );
+
+  const diasIniciales =
+    Number(reservaOrigen?.cantidad_dias) > 0
+      ? Number(reservaOrigen.cantidad_dias)
+      : 1;
+
+  const [diasEstadia, setDiasEstadia] = useState<number>(diasIniciales);
+
+  const [huespedes, setHuespedes] = useState<any[]>(() => {
+    const total =
+      Number(reservaOrigen?.nro_personas) > 0
+        ? Number(reservaOrigen.nro_personas)
+        : 1;
+    const nombreInicial =
+      reservaOrigen?.huesped_nombre || reservaOrigen?.cliente || "";
+    const celularInicial = reservaOrigen?.huesped_telefono || "";
+
+    return Array.from({ length: total }, (_, idx) => ({
+      nombre: idx === 0 ? nombreInicial : "",
+      documento: "",
+      profesion: "",
+      celular: idx === 0 ? celularInicial : "",
+      telefono: idx === 0 ? celularInicial : "",
+      nacionalidad: "",
+      fecha_nacimiento: "",
+      estado_civil: "",
+    }));
+  });
+
+  const [fechaIngreso, setFechaIngreso] = useState("");
+
+  const precioInicialTotal =
+    Number(reservaOrigen?.monto_total) > 0
+      ? Number(reservaOrigen.monto_total)
+      : Number(hab?.precio_base || 0) * diasIniciales;
+
+  const [precioFinal, setPrecioFinal] = useState<number>(precioInicialTotal);
+  const [precioBaseUnitario, setPrecioBaseUnitario] = useState<number>(
+    diasIniciales > 0 ? precioInicialTotal / diasIniciales : Number(hab?.precio_base || 0)
+  );
+
   const [cargando, setCargando] = useState(false);
 
-  const [pagoEfectivo, setPagoEfectivo] = useState(0);
-  const [pagoQR, setPagoQR] = useState(0);
-  const [estadoLimpieza, setEstadoLimpieza] = useState('limpio');
+  // Pago adicional al momento del ingreso (el adelanto de la reserva ya viene en adelantoPrevioReserva)
+  const [pagoEfectivo, setPagoEfectivo] = useState<number>(0);
+  const [pagoQR, setPagoQR] = useState<number>(0);
+  const [estadoLimpieza, setEstadoLimpieza] = useState<string>("limpio");
 
-  const adelanto = Number(pagoEfectivo) + Number(pagoQR);
+  // Total abonado = adelanto ya registrado en la reserva + lo que pague hoy en efectivo o QR
+  const adelanto =
+    adelantoPrevioReserva + Number(pagoEfectivo || 0) + Number(pagoQR || 0);
+
+  const reservaAplicadaRef = useRef<string | number | boolean>(false);
 
   useEffect(() => {
     const ahora = new Date();
     const offset = ahora.getTimezoneOffset() * 60000;
-    const localISOTime = new Date(ahora.getTime() - offset).toISOString().slice(0, 16);
+    const localISOTime = new Date(ahora.getTime() - offset)
+      .toISOString()
+      .slice(0, 16);
     setFechaIngreso(localISOTime);
   }, []);
 
-  const [precioBaseUnitario, setPrecioBaseUnitario] = useState(hab?.precio_base || 0);
+  useEffect(() => {
+    if (!reservaOrigen) return;
+    const clave = reservaOrigen.id ?? reservaOrigen.reserva_id ?? true;
+    if (reservaAplicadaRef.current === clave) return;
+    reservaAplicadaRef.current = clave;
+
+    const pax = Number(reservaOrigen.nro_personas) > 0 ? Number(reservaOrigen.nro_personas) : 1;
+    const dias = Number(reservaOrigen.cantidad_dias) > 0 ? Number(reservaOrigen.cantidad_dias) : 1;
+    const total =
+      Number(reservaOrigen.monto_total) > 0
+        ? Number(reservaOrigen.monto_total)
+        : Number(hab?.precio_base || 0) * dias;
+
+    setNumPersonas(pax);
+    setDiasEstadia(dias);
+    setPrecioFinal(total);
+    setPrecioBaseUnitario(dias > 0 ? total / dias : Number(hab?.precio_base || 0));
+
+    const nombreTitular =
+      reservaOrigen.huesped_nombre || reservaOrigen.cliente || "";
+    const celularTitular = reservaOrigen.huesped_telefono || "";
+
+    setHuespedes((prev) => {
+      const copia = [...prev];
+      while (copia.length < pax) {
+        copia.push({
+          nombre: "",
+          documento: "",
+          profesion: "",
+          celular: "",
+          telefono: "",
+          nacionalidad: "",
+          fecha_nacimiento: "",
+          estado_civil: "",
+        });
+      }
+      copia.splice(pax);
+      copia[0] = {
+        ...copia[0],
+        ...(nombreTitular ? { nombre: nombreTitular } : {}),
+        ...(celularTitular
+          ? { celular: celularTitular, telefono: celularTitular }
+          : {}),
+      };
+      return copia;
+    });
+  }, [reservaOrigen, hab?.precio_base]);
 
   const manejarCambioDias = (nuevosDias: number) => {
-    setDiasEstadia(nuevosDias);
-    setPrecioFinal(precioBaseUnitario * nuevosDias);
+    const diasValidos = Math.max(1, Number(nuevosDias) || 1);
+    setDiasEstadia(diasValidos);
+    setPrecioFinal(precioBaseUnitario * diasValidos);
   };
 
   const actualizarPrecioManual = (nuevoPrecio: number) => {
+    const divisor = diasEstadia > 0 ? diasEstadia : 1;
     setPrecioBaseUnitario(nuevoPrecio);
-    setPrecioFinal(nuevoPrecio * diasEstadia);
+    setPrecioFinal(nuevoPrecio * divisor);
   };
 
   const manejarCambioPersonas = (n: number) => {
-    setNumPersonas(n);
+    const total = Math.max(1, Number(n) || 1);
+    setNumPersonas(total);
     const nuevoArray = [...huespedes];
-    if (n > huespedes.length) {
-      while (nuevoArray.length < n) {
-        nuevoArray.push({ nombre: '', documento: '', profesion: '', celular: '', nacionalidad: '', fecha_nacimiento: '', estado_civil: '' });
+    if (total > nuevoArray.length) {
+      while (nuevoArray.length < total) {
+        nuevoArray.push({
+          nombre: "",
+          documento: "",
+          profesion: "",
+          celular: "",
+          telefono: "",
+          nacionalidad: "",
+          fecha_nacimiento: "",
+          estado_civil: "",
+        });
       }
     } else {
-      nuevoArray.splice(n);
+      nuevoArray.splice(total);
     }
     setHuespedes(nuevoArray);
   };
 
-  const actualizarHuesped = (index: number, campo: string, valor: string) => {
-    const nuevosHuespedes = [...huespedes];
-    nuevosHuespedes[index] = { ...nuevosHuespedes[index], [campo]: valor };
-    setHuespedes(nuevosHuespedes);
+  const actualizarHuesped = (
+    index: number,
+    campoOrParcial: string | Record<string, any>,
+    valor?: string
+  ) => {
+    setHuespedes((prev) => {
+      const nuevosHuespedes = [...prev];
+      if (!nuevosHuespedes[index]) return prev;
+      if (typeof campoOrParcial === "object" && campoOrParcial !== null) {
+        nuevosHuespedes[index] = {
+          ...nuevosHuespedes[index],
+          ...campoOrParcial,
+        };
+      } else {
+        nuevosHuespedes[index] = {
+          ...nuevosHuespedes[index],
+          [campoOrParcial]: valor ?? "",
+        };
+      }
+      return nuevosHuespedes;
+    });
   };
 
   const autoCompletarHuesped = (index: number, datosCompletos: any) => {
-    const nuevosHuespedes = [...huespedes];
-    nuevosHuespedes[index] = { 
-      ...datosCompletos,
-      nacionalidad: datosCompletos.nacionalidad || 'Boliviana'
-    };
-    setHuespedes(nuevosHuespedes);
+    setHuespedes((prev) => {
+      const nuevosHuespedes = [...prev];
+      nuevosHuespedes[index] = {
+        ...nuevosHuespedes[index],
+        ...datosCompletos,
+        nacionalidad: datosCompletos.nacionalidad || "Boliviana",
+      };
+      return nuevosHuespedes;
+    });
   };
 
   const registrarIngreso = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cargando) return;
-    
-    const edades = huespedes.map(h => calcularEdad(h.fecha_nacimiento));
-    const tieneMenorDeEdad = edades.some(edad => edad < 18);
-    const tieneAdultoAcompanante = edades.some(edad => edad >= 18);
+
+    const edades = huespedes.map((h) => calcularEdad(h.fecha_nacimiento));
+    const tieneMenorDeEdad = edades.some((edad) => edad < 18);
+    const tieneAdultoAcompanante = edades.some((edad) => edad >= 18);
 
     if (tieneMenorDeEdad && !tieneAdultoAcompanante) {
-      alert("❌ REGISTRO DENEGADO: Los menores de 18 años no pueden ingresar solos.");
+      alert(
+        "❌ REGISTRO DENEGADO: Los menores de 18 años no pueden ingresar solos."
+      );
       return;
     }
 
     setCargando(true);
-    
-    const nombreResponsable = usuario?.nombre || usuario?.user_metadata?.nombre || 'Cesar';
-    const saldo = Number(precioFinal) - Number(adelanto);
+
+    const nombreResponsable =
+      usuario?.nombre || usuario?.user_metadata?.nombre || "Cesar";
+    const nombreTitularFinal =
+      huespedes[0]?.nombre ||
+      reservaOrigen?.huesped_nombre ||
+      reservaOrigen?.cliente ||
+      "Huésped";
+
+    const pagoEfectivoHoy = Number(pagoEfectivo || 0);
+    const pagoQrHoy = Number(pagoQR || 0);
+    const pagoAdicionalHoy = pagoEfectivoHoy + pagoQrHoy;
+    const adelantoAcumulado = adelantoPrevioReserva + pagoAdicionalHoy;
+    const saldo = Math.max(0, Number(precioFinal || 0) - adelantoAcumulado);
+
+    const efectivoTotalConsiderado =
+      pagoEfectivoHoy + (tipoPagoReserva === "efectivo" ? adelantoPrevioReserva : 0);
+    const qrTotalConsiderado =
+      pagoQrHoy + (tipoPagoReserva === "qr" ? adelantoPrevioReserva : 0);
 
     try {
       // 1. Registro en tabla 'hospedajes'
       const { data: hospedaje, error: errorIns } = await supabase
-        .from('hospedajes')
-        .insert([{
-          id_habitacion: hab.id,
-          id_usuario: usuario?.id,
-          nombre_huesped: huespedes[0].nombre,
-          nro_pax: numPersonas,
-          cantidad_dias: diasEstadia,
-          precio_acordado: Number(precioFinal),
-          a_cuenta: Number(adelanto),
-          saldo_total: saldo,
-          estado: 'activo',
-          fecha_ingreso: fechaIngreso,
-          responsable: nombreResponsable, 
-          recepcionista: nombreResponsable, 
-          hora_ingreso: new Date().toLocaleTimeString('en-GB') 
-        }])
-        .select().single();
+        .from("hospedajes")
+        .insert([
+          {
+            id_habitacion: hab.id,
+            id_usuario: usuario?.id,
+            nombre_huesped: nombreTitularFinal,
+            nro_pax: numPersonas,
+            cantidad_dias: diasEstadia,
+            precio_acordado: Number(precioFinal),
+            a_cuenta: adelantoAcumulado,
+            saldo_total: saldo,
+            estado: "activo",
+            fecha_ingreso: fechaIngreso,
+            responsable: nombreResponsable,
+            recepcionista: nombreResponsable,
+            hora_ingreso: new Date().toLocaleTimeString("en-GB"),
+          },
+        ])
+        .select()
+        .single();
 
       if (errorIns) throw errorIns;
 
       // 2. Registro en tabla 'check_ins'
-      const { error: errorCheckIn } = await supabase
-        .from('check_ins')
-        .insert([{
+      const { error: errorCheckIn } = await supabase.from("check_ins").insert([
+        {
           id_habitacion: hab.id,
           id_usuario: usuario?.id,
-          nombre_huesped: huespedes[0].nombre,
+          nombre_huesped: nombreTitularFinal,
           pax: numPersonas,
           precio_acordado: Number(precioFinal),
-          adelanto: Number(adelanto),
-          pago_efectivo: Number(pagoEfectivo),
-          pago_qr: Number(pagoQR),
+          adelanto: adelantoAcumulado,
+          pago_efectivo: efectivoTotalConsiderado,
+          pago_qr: qrTotalConsiderado,
           saldo_pendiente: saldo,
           fecha_ingreso: fechaIngreso,
-          estado: 'activo'
-        }]);
+          estado: "activo",
+        },
+      ]);
 
       if (errorCheckIn) throw errorCheckIn;
 
-      // 3. REGISTRO EN CAJA
-      if (Number(adelanto) > 0) {
+      // 3. REGISTRO EN CAJA solo por el pago adicional cobrado al ingresar (el adelanto de la reserva ya entró en caja al reservar)
+      if (pagoAdicionalHoy > 0) {
         const { data: sesionAbierta } = await supabase
-          .from('caja_sesiones')
-          .select('id')
-          .eq('estado', 'abierta')
+          .from("caja_sesiones")
+          .select("id")
+          .eq("estado", "abierta")
           .maybeSingle();
 
         const { error: errorCaja } = await supabase
-          .from('caja_movimientos') 
-          .insert([{
-            id_sesion: sesionAbierta?.id || null,
-            id_usuario: usuario?.id,
-            id_habitacion: hab.id,
-            nro_habitacion: String(hab.numero),
-            tipo_movimiento: 'ingreso',
-            categoria: 'hospedaje_extra',
-            monto_total: Number(precioFinal),
-            monto_efectivo: Number(pagoEfectivo),
-            monto_qr: Number(pagoQR),
-            monto_a_cuenta: Number(adelanto),
-            monto_saldo: saldo,
-            cantidad_dias: diasEstadia,  
-            huesped_referencia: huespedes[0].nombre,
-            observaciones: `Check-In Hab. #${hab?.numero} por ${diasEstadia} día(s).- Con deuda - Queda pendiente un saldo de ${saldo} Bs.`,
-            fecha: new Date().toISOString()
-          }]);
+          .from("caja_movimientos")
+          .insert([
+            {
+              id_sesion: sesionAbierta?.id || null,
+              id_usuario: usuario?.id,
+              id_habitacion: hab.id,
+              nro_habitacion: String(hab.numero),
+              tipo_movimiento: "ingreso",
+              categoria: "hospedaje_extra",
+              monto_total: Number(precioFinal),
+              monto_efectivo: pagoEfectivoHoy,
+              monto_qr: pagoQrHoy,
+              monto_a_cuenta: adelantoAcumulado,
+              monto_saldo: saldo,
+              cantidad_dias: diasEstadia,
+              huesped_referencia: nombreTitularFinal,
+              observaciones: `Check-In Hab. #${hab?.numero} por ${diasEstadia} día(s)${
+                adelantoPrevioReserva > 0
+                  ? ` (Adelanto reserva: Bs ${adelantoPrevioReserva})`
+                  : ""
+              }. Saldo pendiente: ${saldo} Bs.`,
+              fecha: new Date().toISOString(),
+            },
+          ]);
 
         if (errorCaja) {
           console.error("Error al registrar en caja_movimientos:", errorCaja);
@@ -172,42 +328,61 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
 
       // 4. Registro de Clientes y Detalle Relacional
       for (const h of huespedes) {
-        if (!h.nombre || !h.documento) continue;
+        const nombreCliente = h.nombre || (h === huespedes[0] ? nombreTitularFinal : "");
+        if (!nombreCliente || !h.documento) continue;
 
         const { data: cliente, error: errorCli } = await supabase
-          .from('clientes')
-          .upsert({
-            nombre: h.nombre,
-            documento: h.documento,
-            profesion: h.profesion,
-            celular: h.celular,
-            nacionalidad: h.nacionalidad || 'Boliviana',
-            fecha_nacimiento: h.fecha_nacimiento || null,
-            estado_civil: h.estado_civil,
-            ultima_visita: new Date().toISOString()
-          }, { onConflict: 'documento' })
-          .select().single();
+          .from("clientes")
+          .upsert(
+            {
+              nombre: nombreCliente,
+              documento: h.documento,
+              profesion: h.profesion,
+              celular: h.celular || h.telefono || "",
+              nacionalidad: h.nacionalidad || "Boliviana",
+              fecha_nacimiento: h.fecha_nacimiento || null,
+              estado_civil: h.estado_civil,
+              ultima_visita: new Date().toISOString(),
+            },
+            { onConflict: "documento" }
+          )
+          .select()
+          .single();
 
         if (errorCli) throw errorCli;
 
-        await supabase.from('detalle_hospedaje_huespedes').insert({
+        await supabase.from("detalle_hospedaje_huespedes").insert({
           id_hospedaje: hospedaje.id,
           id_cliente: cliente.id,
-          estado: 'activo'
+          estado: "activo",
         });
       }
 
-      // 5. Actualizar habitación (Estado Ocupada, Limpieza y PRECIO BASE ACTUALIZADO)
-      const nuevoPrecioUnitarioCalculado = Number(precioFinal) / Number(diasEstadia);
+     // 5. Actualizar estado de la reserva si venía de una reserva
+      const idReserva = reservaOrigen?.id ?? reservaOrigen?.reserva_id;
+      if (idReserva) {
+        const { error: errorReserva } = await supabase
+          .from("reservas")
+          .update({ estado: "alojada" })
+          .eq("id", idReserva);
+
+        if (errorReserva) {
+          console.error("Error al actualizar reserva a alojada:", errorReserva);
+        }
+      }
+
+      // 6. Actualizar habitación (Estado Ocupada, Limpieza y PRECIO BASE ACTUALIZADO)
+      const divisorDias = diasEstadia > 0 ? diasEstadia : 1;
+      const nuevoPrecioUnitarioCalculado = Number(precioFinal) / divisorDias;
 
       const { error: errorHabitacion } = await supabase
-        .from('habitaciones')
+        .from("habitaciones")
         .update({
-          estado_actual: 'O',
+          estado_actual: "O",
           estado_limpieza: estadoLimpieza,
-          precio_base: nuevoPrecioUnitarioCalculado, // <-- ¡Aquí se refleja y guarda el cambio automáticamente!
+          precio_base: nuevoPrecioUnitarioCalculado,
         })
-        .eq('id', hab.id);
+        .eq("id", hab.id);
 
       if (errorHabitacion) throw errorHabitacion;
 
@@ -228,6 +403,7 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
     fechaIngreso,
     precioFinal,
     adelanto,
+    adelantoPrevioReserva,
     cargando,
     pagoEfectivo,
     setPagoEfectivo,
@@ -236,12 +412,13 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
     estadoLimpieza,
     setEstadoLimpieza,
     setPrecioFinal,
-    precioBaseUnitario,      
+    precioBaseUnitario,
     setPrecioBaseUnitario,
+    actualizarPrecioManual,
     setFechaIngreso,
     manejarCambioPersonas,
     actualizarHuesped,
     autoCompletarHuesped,
-    registrarIngreso
+    registrarIngreso,
   };
 }
