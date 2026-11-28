@@ -11,6 +11,7 @@ export function formatearFechaHoraBolivia(fechaStr?: string | null) {
     month: "2-digit",
     year: "numeric",
   });
+  
   const hora = d.toLocaleTimeString("es-BO", {
     timeZone: TZ_BOLIVIA,
     hour: "2-digit",
