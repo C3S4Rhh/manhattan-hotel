@@ -186,6 +186,7 @@ export function generarPdfPlanilla({
     currentY = 20;
   }
 
+  
   const totalGeneralIngresos = efIngHab + qrIngHab + extTot;
   const totalGIngresosHab = efIngHab + qrIngHab;
 
