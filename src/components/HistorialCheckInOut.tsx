@@ -344,7 +344,7 @@ export function HistorialCheckInOut({
         </div>
       </div>
 
-      {/* Modal EstadoEstancias */}
+      {/* Modal EstadoEstancias  */}
       {habSeleccionada && (
         <EstadoEstancias
           hab={habSeleccionada}
