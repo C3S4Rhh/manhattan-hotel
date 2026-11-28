@@ -138,6 +138,53 @@ interface ModalDetalleProps {
   onDescargarPdf: (planilla: any) => void;
 }
 
+interface MovimientoDetalleNormalizado {
+  id: string;
+  titulo: string;
+  medio: string;
+  importe: number;
+  esIngreso: boolean;
+  turnoLabel: string;
+}
+
+function normalizarMovimientoSnap(
+  m: any,
+  idx: number,
+): MovimientoDetalleNormalizado {
+  const valorBruto =
+    m?.importe ??
+    m?.monto ??
+    m?.total ??
+    m?.monto_total ??
+    m?.monto_efectivo ??
+    m?.monto_qr ??
+    0;
+  const importeNum = Number(valorBruto);
+  const tipoStr = String(
+    m?.tipo_movimiento ?? m?.tipo ?? "",
+  ).toLowerCase();
+  const esIngreso =
+    typeof m?.esIngreso === "boolean"
+      ? m.esIngreso
+      : tipoStr !== "egreso" && tipoStr !== "gasto";
+
+  return {
+    id: m?.id || `mov-detalle-${idx}`,
+    titulo:
+      m?.titulo ||
+      m?.categoria ||
+      m?.descripcion ||
+      m?.observaciones ||
+      "Movimiento",
+    medio:
+      m?.medio ||
+      (m?.tipo_pago ? String(m.tipo_pago).toUpperCase() : "Efectivo"),
+    importe: Number.isFinite(importeNum) ? importeNum : 0,
+    esIngreso,
+    turnoLabel: m?.turnoLabel || "",
+  };
+}
+
 export function ModalDetallePlanilla({
   planilla,
   onClose,
@@ -150,7 +197,28 @@ export function ModalDetallePlanilla({
   const efRet = Number(
     snap.efectivo_retirado ?? planilla.monto_final_efectivo ?? 0,
   );
-  const qrRet = Number(snap.qr_retirado ?? 0);
+  const qrCalculadoSnapshot =
+    Number(snap.totales?.ingresosQr ?? 0) +
+    Number(snap.totales?.ingresosExtraQr ?? 0) -
+    Number(snap.totales?.gastosQr ?? 0);
+  const qrRet = Math.max(
+    Number(snap.qr_retirado ?? 0),
+    qrCalculadoSnapshot > 0 ? qrCalculadoSnapshot : 0,
+  );
+
+  const nombreCerro =
+    planilla.usuario_cierre?.nombre ||
+    snap.cerro ||
+    planilla.usuarios?.nombre ||
+    "Administración";
+
+  const listaMovimientos: MovimientoDetalleNormalizado[] = Array.isArray(
+    snap.movimientos,
+  )
+    ? snap.movimientos.map((item: any, idx: number) =>
+        normalizarMovimientoSnap(item, idx),
+      )
+    : [];
 
   return (
     <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
@@ -188,17 +256,17 @@ export function ModalDetallePlanilla({
           </div>
           <div className="py-3 flex justify-between">
             <span className="text-slate-500">Cerró</span>
-            <span className="font-black text-slate-900">
-              {snap.cerro || "Administración"}
+            <span className="font-black text-slate-900 capitalize">
+              {nombreCerro}
             </span>
           </div>
         </div>
 
-        {Array.isArray(snap.movimientos) && snap.movimientos.length > 0 && (
+        {listaMovimientos.length > 0 && (
           <div className="max-h-48 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100 text-xs">
-            {snap.movimientos.map((m: any, idx: number) => (
+            {listaMovimientos.map((m: MovimientoDetalleNormalizado) => (
               <div
-                key={m.id || idx}
+                key={m.id}
                 className="px-4 py-2.5 flex items-center justify-between gap-3"
               >
                 <span className="font-bold text-slate-800 truncate">
@@ -212,7 +280,9 @@ export function ModalDetallePlanilla({
                 >
                   {m.esIngreso ? `+ Bs ${m.importe}` : `− Bs ${m.importe}`}
                 </span>
-                <span className="text-slate-400">{m.turnoLabel}</span>
+                {m.turnoLabel && (
+                  <span className="text-slate-400">{m.turnoLabel}</span>
+                )}
               </div>
             ))}
           </div>
