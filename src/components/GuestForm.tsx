@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * Componente de formulario de huésped con autocompletado por CI/Documento
  */
@@ -25,19 +27,24 @@ export function GuestForm({
       try {
         const { data, error } = await supabase
           .from("clientes")
-          .select("nombre, profesion, celular, nacionalidad, fecha_nacimiento")
+          .select(
+            "nombre, profesion, celular, nacionalidad, fecha_nacimiento, estado_civil"
+          )
           .eq("documento", documento.trim())
-          .maybeSingle(); // Trae un registro o null si no existe
+          .maybeSingle();
 
         if (!error && data) {
-          // Si encontramos al cliente, enviamos todos sus datos al estado padre
+          // Conserva datos precargados (por ejemplo desde reserva) si el registro en clientes viene vacío
           onAutoCompletar(index, {
+            ...huesped,
             documento: documento.trim(),
-            nombre: data.nombre || "",
-            profesion: data.profesion || "",
-            celular: data.celular || "",
-            nacionalidad: data.nacionalidad || "",
-            fecha_nacimiento: data.fecha_nacimiento || "",
+            nombre: data.nombre || huesped?.nombre || "",
+            profesion: data.profesion || huesped?.profesion || "",
+            celular: data.celular || huesped?.celular || "",
+            nacionalidad: data.nacionalidad || huesped?.nacionalidad || "Boliviana",
+            fecha_nacimiento:
+              data.fecha_nacimiento || huesped?.fecha_nacimiento || "",
+            estado_civil: data.estado_civil || huesped?.estado_civil || "",
           });
         }
       } catch (err) {
@@ -59,7 +66,7 @@ export function GuestForm({
     return edad >= 18 ? "🧑 Adulto" : "🧒 Menor de edad";
   };
 
-  const estadoEdad = calcularEstadoEdad(huesped.fecha_nacimiento);
+  const estadoEdad = calcularEstadoEdad(huesped?.fecha_nacimiento || "");
 
   return (
     <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
@@ -80,20 +87,20 @@ export function GuestForm({
         )}
       </div>
 
-      {/* CI / Pasaporte (Lo movemos arriba para que sea lo primero que llenen) */}
+      {/* CI / Pasaporte y Profesión */}
       <div className="grid grid-cols-2 gap-3">
         <input
           required
           placeholder="CI / Pasaporte"
-          value={huesped.documento}
+          value={huesped?.documento || ""}
           onChange={(e) => buscarClienteExistente(e.target.value)}
-          className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:font-text-slate-500 text-blue-600"
+          className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:text-slate-400 text-blue-600"
         />
         <input
           placeholder="Profesión"
-          value={huesped.profesion}
+          value={huesped?.profesion || ""}
           onChange={(e) => onChange(index, "profesion", e.target.value)}
-          className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:font-text-slate-500 text-green-600"
+          className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:text-slate-400 text-green-600"
         />
       </div>
 
@@ -101,9 +108,9 @@ export function GuestForm({
       <input
         required
         placeholder="Nombre Completo"
-        value={huesped.nombre}
+        value={huesped?.nombre || ""}
         onChange={(e) => onChange(index, "nombre", e.target.value)}
-        className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-sm placeholder:font-text-slate-500 text-green-600"
+        className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-sm placeholder:text-slate-400 text-green-600"
       />
 
       {/* Nacionalidad y Fecha de Nacimiento */}
@@ -111,9 +118,9 @@ export function GuestForm({
         <input
           required
           placeholder="Nacionalidad (Ej. Boliviana)"
-          value={huesped.nacionalidad || ""}
+          value={huesped?.nacionalidad || ""}
           onChange={(e) => onChange(index, "nacionalidad", e.target.value)}
-          className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:font-text-slate-900 text-green-600"
+          className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:text-slate-400 text-green-600"
         />
         <div className="relative flex flex-col justify-end">
           <span className="text-[8px] font-bold text-slate-400 uppercase ml-1 mb-0.5">
@@ -122,11 +129,11 @@ export function GuestForm({
           <input
             required
             type="date"
-            value={huesped.fecha_nacimiento || ""}
+            value={huesped?.fecha_nacimiento || ""}
             onChange={(e) =>
               onChange(index, "fecha_nacimiento", e.target.value)
             }
-            className="w-full border-b border-slate-200 bg-transparent p-0.5 outline-none focus:border-blue-500 font-bold text-xs text-slate-600 cursor-pointer text-green-600"
+            className="w-full border-b border-slate-200 bg-transparent p-0.5 outline-none focus:border-blue-500 font-bold text-xs cursor-pointer text-green-600"
           />
         </div>
       </div>
@@ -135,25 +142,26 @@ export function GuestForm({
       <input
         type="tel"
         placeholder="Celular de Referencia"
-        value={huesped.celular}
+        value={huesped?.celular || ""}
         onChange={(e) => onChange(index, "celular", e.target.value)}
-        className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:font-text-slate-500 text-green-600"
+        className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:text-slate-400 text-green-600"
       />
+
+      {/* Estado civil */}
       <div className="space-y-1">
-  <select
-    value={huesped.estado_civil || ""}
-    onChange={(e) => onChange(index, "estado_civil", e.target.value)}
-    className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs placeholder:font-text-slate-500"
-      >
-    <option value="">Estado civil...</option>
-    <option value="soltero">Soltero(a)</option>
-    <option value="casado">Casado(a)</option>
-    <option value="viudo">Viudo(a)</option>
-    <option value="divorciado">Divorciado(a)</option>
-     <option value="infante">infante</option>
-  </select>
-</div>
+        <select
+          value={huesped?.estado_civil || ""}
+          onChange={(e) => onChange(index, "estado_civil", e.target.value)}
+          className="w-full border-b border-slate-200 bg-transparent p-1 outline-none focus:border-blue-500 font-bold text-xs"
+        >
+          <option value="">Estado civil...</option>
+          <option value="soltero">Soltero(a)</option>
+          <option value="casado">Casado(a)</option>
+          <option value="viudo">Viudo(a)</option>
+          <option value="divorciado">Divorciado(a)</option>
+          <option value="infante">infante</option>
+        </select>
+      </div>
     </div>
-    
   );
 }
