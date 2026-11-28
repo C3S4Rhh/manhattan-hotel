@@ -41,6 +41,7 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
         : Date.now() + 60000;
       return t >= ini && t <= fin;
     });
+    
     const nombreTurno = encontrado?.detalle_snapshot?.turno || "Turno";
     return `${nombreTurno} · ${formatearFechaCortaBolivia(fechaIso)}`;
   };
