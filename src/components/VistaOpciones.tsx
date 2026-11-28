@@ -274,7 +274,7 @@ export function VistaOpciones({
         </div>
       </section>
 
-      {/* Modal Historial de Check-In y Check-Out */}
+      {/* Modal Historial de Check-In y  Check-Out */}
       {verHistorialCheckInOut && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-6">
           <div className="w-full max-w-6xl relative max-h-[92vh] overflow-y-auto rounded-[2rem] bg-slate-100 shadow-2xl">
