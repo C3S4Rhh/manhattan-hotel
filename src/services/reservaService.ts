@@ -4,7 +4,7 @@ export const registrarReservaConAdelanto = async (
   datosReserva: any, 
   montoAdelanto: number, 
   tipoPago: string,
-  precioBase: number,     // Precio por día de la habitación
+  precioBase: number,     //Precio por día de la habitación
   cantidadDias: number    // Días calculados de forma exacta
 ) => {
   const { data: { user } } = await supabase.auth.getUser();
