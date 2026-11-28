@@ -860,7 +860,7 @@ export function FormularioReserva({
               </select>
             </div>
 
-            {/* Adelanto · Bs */}
+            {/* Adelanto · Bs  */}
             <div className="space-y-1.5">
               <label
                 htmlFor="advance"
