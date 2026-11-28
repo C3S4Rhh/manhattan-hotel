@@ -125,6 +125,7 @@ export function VistaHabitaciones({
       if (filtroEstadoHab === "reservas" && !tieneReservaEnFecha) return false;
       if (filtroEstadoHab === "sucias" && !sucia) return false;
 
+      
       if (!q) return true;
       const numStr = String(hab?.numero ?? "").toLowerCase();
       const tipoStr = String(hab?.tipo ?? "").toLowerCase();
