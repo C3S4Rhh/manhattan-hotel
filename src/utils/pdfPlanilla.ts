@@ -13,11 +13,16 @@ interface OpcionesPdf {
   movimientosRawActual?: any[];
   ingresosExtrasActual?: any[];
   totalesActual?: {
-    totalEfectivoIngresos: number;
-    totalQrIngresos: number;
-    totalExtrasEfectivo: number;
-    totalExtrasQr: number;
-    totalExtras: number;
+    totalEfectivoIngresos?: number;
+    totalQrIngresos?: number;
+    totalExtrasEfectivo?: number;
+    totalExtrasQr?: number;
+    totalExtras?: number;
+    ingresosEfectivo?: number;
+    ingresosQr?: number;
+    ingresosExtraEfectivo?: number;
+    ingresosExtraQr?: number;
+    ingresosExtra?: number;
   };
 }
 
@@ -34,23 +39,56 @@ export function generarPdfPlanilla({
   const esHistorica = sesion.estado === "cerrada";
   const snap = sesion.detalle_snapshot || {};
 
-  const movsPdf = esHistorica ? snap.movimientos_raw || [] : movimientosRawActual;
-  const extrasPdf = esHistorica
-    ? snap.ingresos_extras || []
-    : ingresosExtrasActual;
+  const movsPdf =
+    esHistorica && Array.isArray(snap.movimientos_raw)
+      ? snap.movimientos_raw
+      : movimientosRawActual;
+
+  const extrasPdf =
+    esHistorica && Array.isArray(snap.ingresos_extras)
+      ? snap.ingresos_extras
+      : ingresosExtrasActual;
 
   const efIngHab = esHistorica
-    ? Number(snap.totales?.ingresosEfectivo ?? 0)
-    : Number(totalesActual?.totalEfectivoIngresos ?? 0);
+    ? Number(
+        snap.totales?.ingresosEfectivo ??
+          totalesActual?.totalEfectivoIngresos ??
+          0,
+      )
+    : Number(
+        totalesActual?.totalEfectivoIngresos ??
+          snap.totales?.ingresosEfectivo ??
+          0,
+      );
+
   const qrIngHab = esHistorica
-    ? Number(snap.totales?.ingresosQr ?? 0)
-    : Number(totalesActual?.totalQrIngresos ?? 0);
+    ? Number(
+        snap.totales?.ingresosQr ?? totalesActual?.totalQrIngresos ?? 0,
+      )
+    : Number(
+        totalesActual?.totalQrIngresos ?? snap.totales?.ingresosQr ?? 0,
+      );
+
   const extEf = esHistorica
-    ? Number(snap.totales?.ingresosExtraEfectivo ?? 0)
-    : Number(totalesActual?.totalExtrasEfectivo ?? 0);
+    ? Number(
+        snap.totales?.ingresosExtraEfectivo ??
+          totalesActual?.totalExtrasEfectivo ??
+          0,
+      )
+    : Number(
+        totalesActual?.totalExtrasEfectivo ??
+          snap.totales?.ingresosExtraEfectivo ??
+          0,
+      );
+
   const extQr = esHistorica
-    ? Number(snap.totales?.ingresosExtraQr ?? 0)
-    : Number(totalesActual?.totalExtrasQr ?? 0);
+    ? Number(
+        snap.totales?.ingresosExtraQr ?? totalesActual?.totalExtrasQr ?? 0,
+      )
+    : Number(
+        totalesActual?.totalExtrasQr ?? snap.totales?.ingresosExtraQr ?? 0,
+      );
+
   const extTot = extEf + extQr;
 
   const fechaFormatted = formatearFechaTituloBolivia(sesion.fecha_apertura);
@@ -186,7 +224,6 @@ export function generarPdfPlanilla({
     currentY = 20;
   }
 
-  
   const totalGeneralIngresos = efIngHab + qrIngHab + extTot;
   const totalGIngresosHab = efIngHab + qrIngHab;
 
