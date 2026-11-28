@@ -41,7 +41,7 @@ export function EstadoEstancias({
     if (!hab?.id && !hab?.hospedajeId) return;
     setCargando(true);
     try {
-      // 1. Hospedaje específico (si viene desde historial) o activo de la habitación
+      // 1. Hospedaje específico (si  viene desde historial) o activo de la habitación
       let consultaHospedaje = supabase
         .from("hospedajes")
         .select(`
