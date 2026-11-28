@@ -169,6 +169,45 @@ export function CheckOutModal({
     usuarioActual,
   ]);
 
+  const cerrarReservaAlFinalizar = async () => {
+    const reservaId =
+      registro?.id_reserva ||
+      registro?.reserva_id ||
+      hab?.hospedaje_activo?.id_reserva ||
+      hab?.reserva_activa?.id ||
+      hab?.reserva_proxima?.id ||
+      null;
+
+    if (reservaId) {
+      await supabase
+        .from("reservas")
+        .update({ estado: "finalizada" })
+        .eq("id", reservaId);
+    }
+
+    if (hab?.id) {
+      const { data: reservasVinculadas } = await supabase
+        .from("reservas")
+        .select("id, estado")
+        .eq("id_habitacion", hab.id)
+        .in("estado", [
+          "alojada",
+          "ocupada",
+          "checkin_realizado",
+          "confirmada",
+          "pendiente",
+        ]);
+
+      const ids = (reservasVinculadas || []).map((r) => r.id);
+      if (ids.length > 0) {
+        await supabase
+          .from("reservas")
+          .update({ estado: "finalizada" })
+          .in("id", ids);
+      }
+    }
+  };
+
   // Función para manejar el botón Volver asegurando que guarde con auditoría antes de cerrar
   const handleVolver = async () => {
     if (registro?.id) {
@@ -555,9 +594,10 @@ export function CheckOutModal({
                 Cancelar
               </button>
               <button
-                onClick={() => {
+                onClick={async () => {
                   setAbiertoConfirmarSalida(false);
-                  realizarSalidaTotal(pagoEfectivo, pagoQR);
+                  await cerrarReservaAlFinalizar();
+                  await realizarSalidaTotal(pagoEfectivo, pagoQR);
                 }}
                 className="flex-1 py-2 rounded-lg bg-emerald-600 font-bold text-white"
               >
