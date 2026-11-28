@@ -220,7 +220,7 @@ export function Navbar({
               </div>
             </div>
 
-            {/* Botón Cerrar  Turno */}
+            {/* Botón Cerrar Turno */}
             <button
               onClick={handleLogout}
               className="bg-rose-500/10 hover:bg-rose-500 text-rose-500 hover:text-white px-3 sm:px-4 py-2 rounded-xl text-[10px] font-black transition-all border border-rose-500/20 uppercase whitespace-nowrap"
