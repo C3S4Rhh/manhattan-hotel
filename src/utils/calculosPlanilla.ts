@@ -10,27 +10,63 @@ export interface MovimientoUnificado {
   importe: number;
   esIngreso: boolean;
   turnoLabel: string;
+  recepcionistaLabel: string;
 }
 
-export async function obtenerDatosPlanilla(fechaApertura: string) {
-  const [movsRes, gtsRes, extRes, cajasRes] = await Promise.all([
-    supabase
-      .from("caja_movimientos")
-      .select("*, habitaciones(numero), usuarios(nombre)")
-      .gte("fecha", fechaApertura),
-    supabase.from("gastos").select("*").gte("fecha", fechaApertura),
-    supabase.from("ingresos_extra").select("*").gte("fecha", fechaApertura),
-    supabase
-      .from("cajas")
-      .select("*")
-      .gte("fecha_apertura", fechaApertura)
-      .order("fecha_apertura", { ascending: true }),
+export async function obtenerDatosPlanilla(
+  fechaApertura: string,
+  fechaCierre?: string | null,
+) {
+  let movsQuery = supabase
+    .from("caja_movimientos")
+    .select("*, habitaciones(numero), usuarios(nombre)")
+    .gte("fecha", fechaApertura);
+
+  let gtsQuery = supabase
+    .from("gastos")
+    .select("*")
+    .gte("fecha", fechaApertura);
+
+  let extQuery = supabase
+    .from("ingresos_extra")
+    .select("*")
+    .gte("fecha", fechaApertura);
+
+  let cajasQuery = supabase
+    .from("cajas")
+    .select("*")
+    .gte("fecha_apertura", fechaApertura)
+    .order("fecha_apertura", { ascending: true });
+
+  const usuariosQuery = supabase.from("usuarios").select("id, nombre");
+
+  if (fechaCierre) {
+    movsQuery = movsQuery.lte("fecha", fechaCierre);
+    gtsQuery = gtsQuery.lte("fecha", fechaCierre);
+    extQuery = extQuery.lte("fecha", fechaCierre);
+    cajasQuery = cajasQuery.lte("fecha_apertura", fechaCierre);
+  }
+
+  const [movsRes, gtsRes, extRes, cajasRes, usuariosRes] = await Promise.all([
+    movsQuery,
+    gtsQuery,
+    extQuery,
+    cajasQuery,
+    usuariosQuery,
   ]);
 
   const movimientosRaw = movsRes.data || [];
   const gastosRaw = gtsRes.data || [];
   const ingresosExtras = extRes.data || [];
   const turnosPlanilla = cajasRes.data || [];
+  const usuariosList = usuariosRes.data || [];
+
+  const mapaUsuarios = new Map<string, string>();
+  usuariosList.forEach((u: any) => {
+    if (u?.id && u?.nombre) {
+      mapaUsuarios.set(String(u.id), String(u.nombre));
+    }
+  });
 
   const resolverTurno = (fechaIso: string) => {
     const t = new Date(fechaIso).getTime();
@@ -41,9 +77,21 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
         : Date.now() + 60000;
       return t >= ini && t <= fin;
     });
-    
+
     const nombreTurno = encontrado?.detalle_snapshot?.turno || "Turno";
-    return `${nombreTurno} · ${formatearFechaCortaBolivia(fechaIso)}`;
+    const usuarioTurno =
+      (encontrado?.usuario_id
+        ? mapaUsuarios.get(String(encontrado.usuario_id))
+        : "") ||
+      encontrado?.detalle_snapshot?.usuario_nombre ||
+      encontrado?.detalle_snapshot?.cajero ||
+      encontrado?.detalle_snapshot?.abierto_por ||
+      "";
+
+    return {
+      turnoLabel: `${nombreTurno} · ${formatearFechaCortaBolivia(fechaIso)}`,
+      usuarioTurno,
+    };
   };
 
   const unificados: MovimientoUnificado[] = [];
@@ -58,6 +106,13 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
       hab ? ` · #${hab}` : ""
     }${m.huesped_referencia ? ` · ${m.huesped_referencia}` : ""}`;
 
+    const infoTurno = resolverTurno(m.fecha);
+    const recepcionistaLabel =
+      m.usuarios?.nombre ||
+      (m.id_usuario ? mapaUsuarios.get(String(m.id_usuario)) : "") ||
+      infoTurno.usuarioTurno ||
+      "-";
+
     if (ef > 0) {
       unificados.push({
         id: `mov-ef-${m.id}`,
@@ -67,7 +122,8 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
         medio: "Efectivo",
         importe: ef,
         esIngreso,
-        turnoLabel: resolverTurno(m.fecha),
+        turnoLabel: infoTurno.turnoLabel,
+        recepcionistaLabel,
       });
     }
     if (qr > 0) {
@@ -79,12 +135,20 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
         medio: "QR",
         importe: qr,
         esIngreso,
-        turnoLabel: resolverTurno(m.fecha),
+        turnoLabel: infoTurno.turnoLabel,
+        recepcionistaLabel,
       });
     }
   });
 
   ingresosExtras.forEach((i: any) => {
+    const infoTurno = resolverTurno(i.fecha);
+    const recepcionistaLabel =
+      i.responsable ||
+      (i.usuario_id ? mapaUsuarios.get(String(i.usuario_id)) : "") ||
+      infoTurno.usuarioTurno ||
+      "-";
+
     unificados.push({
       id: `ext-${i.id}`,
       fecha: i.fecha,
@@ -93,11 +157,19 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
       medio: (i.tipo_pago || "").toLowerCase() === "qr" ? "QR" : "Efectivo",
       importe: Math.abs(Number(i.monto || 0)),
       esIngreso: true,
-      turnoLabel: resolverTurno(i.fecha),
+      turnoLabel: infoTurno.turnoLabel,
+      recepcionistaLabel,
     });
   });
 
   gastosRaw.forEach((g: any) => {
+    const infoTurno = resolverTurno(g.fecha);
+    const recepcionistaLabel =
+      g.responsable ||
+      (g.id_usuario ? mapaUsuarios.get(String(g.id_usuario)) : "") ||
+      infoTurno.usuarioTurno ||
+      "-";
+
     unificados.push({
       id: `gto-${g.id}`,
       fecha: g.fecha,
@@ -106,7 +178,8 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
       medio: (g.tipo_pago || "").toLowerCase() === "qr" ? "QR" : "Efectivo",
       importe: Math.abs(Number(g.monto || 0)),
       esIngreso: false,
-      turnoLabel: resolverTurno(g.fecha),
+      turnoLabel: infoTurno.turnoLabel,
+      recepcionistaLabel,
     });
   });
 
@@ -115,11 +188,15 @@ export async function obtenerDatosPlanilla(fechaApertura: string) {
   );
 
   const totalEfectivoIngresos = movimientosRaw
-    .filter((m: any) => String(m.tipo_movimiento || "").toLowerCase() === "ingreso")
+    .filter(
+      (m: any) => String(m.tipo_movimiento || "").toLowerCase() === "ingreso",
+    )
     .reduce((acc: number, m: any) => acc + Number(m.monto_efectivo || 0), 0);
 
   const totalQrIngresos = movimientosRaw
-    .filter((m: any) => String(m.tipo_movimiento || "").toLowerCase() === "ingreso")
+    .filter(
+      (m: any) => String(m.tipo_movimiento || "").toLowerCase() === "ingreso",
+    )
     .reduce((acc: number, m: any) => acc + Number(m.monto_qr || 0), 0);
 
   const totalExtrasEfectivo = ingresosExtras
