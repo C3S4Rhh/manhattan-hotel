@@ -15,6 +15,7 @@ interface VistaInicioProps {
   onSeleccionarHabitacion?: (hab: any) => void;
 }
 
+
 interface ItemAtencion {
   id: string;
   tipo: "reserva" | "salida" | "limpieza";
