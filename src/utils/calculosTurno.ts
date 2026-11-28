@@ -94,6 +94,7 @@ export async function cargarEstadoTurnoYPlanilla() {
     .order("fecha_cierre", { ascending: false })
     .limit(1);
 
+  
   const ultimo = ultimosTurnos?.[0];
   const ultimoCierre = ultimo
     ? {
