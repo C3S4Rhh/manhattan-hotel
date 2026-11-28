@@ -72,19 +72,27 @@ const CONFIG_LIMPIEZA: Record<string, string> = {
   sl: "S.L",
 };
 
+function normalizarEstado(raw: unknown): string {
+  const val = String(raw ?? "L").trim();
+  if (val === "0" || val === "1" || val.toUpperCase() === "O") return "O";
+  if (val.toUpperCase() === "L") return "L";
+  return val.toLowerCase();
+}
+
 export default function EditarHabitacionModal({
   habitacion,
   onClose,
   onUpdate,
   rol,
 }: any) {
+  const estadoInicial = normalizarEstado(
+    habitacion.estado_actual ?? habitacion.estado
+  );
+  const bloqueadaPorOcupada = estadoInicial === "O";
+
   const [nuevoPrecio, setNuevoPrecio] = useState(habitacion.precio_base);
   const [nuevoTipo, setNuevoTipo] = useState(habitacion.tipo);
-  const [nuevoEstado, setNuevoEstado] = useState(() => {
-    const val = String(habitacion.estado ?? "L").trim();
-    // Normaliza valores numéricos antiguos a nuestra clave 'O'
-    return val === "0" || val === "1" || val === "O" ? "O" : val;
-  });
+  const [nuevoEstado, setNuevoEstado] = useState(estadoInicial);
   const [nuevoLimpieza, setNuevoLimpieza] = useState(
     habitacion.estado_limpieza?.toLowerCase() || "limpio",
   );
@@ -98,12 +106,15 @@ export default function EditarHabitacionModal({
   const guardarCambios = async () => {
     setCargando(true);
 
+    const estadoFinal =
+      bloqueadaPorOcupada && nuevoEstado === "L" ? "O" : nuevoEstado;
+
     const updates = esServicio
       ? { estado_limpieza: nuevoLimpieza, observaciones: observacion }
       : {
           precio_base: Number(nuevoPrecio),
           tipo: nuevoTipo,
-          estado_actual: nuevoEstado,
+          estado_actual: estadoFinal,
           estado_limpieza: nuevoLimpieza,
           observaciones: observacion,
         };
@@ -142,21 +153,51 @@ export default function EditarHabitacionModal({
                 Estado de Ocupación
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {Object.entries(CONFIG_ESTADOS).map(([key, valor]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setNuevoEstado(key)}
-                    className={`p-3 rounded-2xl border-2 transition-all ${nuevoEstado === key ? `${valor.border} ${valor.bg} scale-105` : "border-slate-50 bg-slate-50"}`}
-                  >
-                    <span
-                      className={`text-[9px] font-black uppercase ${nuevoEstado === key ? valor.text : "text-slate-400"}`}
+                {Object.entries(CONFIG_ESTADOS).map(([key, valor]) => {
+                  const deshabilitarLibre = bloqueadaPorOcupada && key === "L";
+                  const seleccionado = nuevoEstado === key;
+
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={deshabilitarLibre}
+                      title={
+                        deshabilitarLibre
+                          ? "No se puede poner Libre mientras está Ocupada"
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (!deshabilitarLibre) setNuevoEstado(key);
+                      }}
+                      className={`p-3 rounded-2xl border-2 transition-all ${
+                        deshabilitarLibre
+                          ? "opacity-40 cursor-not-allowed border-slate-100 bg-slate-100"
+                          : seleccionado
+                            ? `${valor.border} ${valor.bg} scale-105`
+                            : "border-slate-50 bg-slate-50"
+                      }`}
                     >
-                      {valor.label}
-                    </span>
-                  </button>
-                ))}
+                      <span
+                        className={`text-[9px] font-black uppercase ${
+                          deshabilitarLibre
+                            ? "text-slate-400"
+                            : seleccionado
+                              ? valor.text
+                              : "text-slate-400"
+                        }`}
+                      >
+                        {valor.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+              {bloqueadaPorOcupada && (
+                <p className="text-[10px] font-bold text-amber-600 mt-2 ml-1">
+                  La habitación está ocupada: el cambio a Libre está bloqueado.
+                </p>
+              )}
             </div>
           )}
 
@@ -197,7 +238,7 @@ export default function EditarHabitacionModal({
               </div>
               <div>
                 <label className="block text-[10px] font-black uppercase text-slate-400 mb-2 ml-1">
-                  Precio (Bs.)
+                  Precio111 (Bs.)
                 </label>
                 <input
                   type="number"
