@@ -27,6 +27,7 @@ import HistorialHospedajes from "@/components/HistorialHospedajes";
 import { supabase } from "@/lib/supabase";
 import { EstadoEstancias } from "@/components/EstadoEstancias";
 import { GestionCaja } from "@/components/GestionCaja";
+import { EstadisticasHotel } from "@/components/EstadisticasHotel";
 
 export default function Home() {
   const [vista, setVista] = useState<
@@ -50,6 +51,7 @@ export default function Home() {
     | "ingresoshabitaciones"
     | "reservas"
     | "estadoestancias"
+    | "estadisticas"
   >("inicio");
 
   const {
@@ -118,7 +120,13 @@ export default function Home() {
     <main className="bg-slate-50 min-h-screen">
       <Navbar
         usuario={usuarioActivo}
-        setVista={setVista}
+        setVista={(v) => {
+          if (v === "habitaciones") {
+            setVerHuespedes(false);
+            setSoloOcupadas(false);
+          }
+          setVista(v);
+        }}
         onEgresosClick={() => setVista("egresos")}
         onCajaClick={() => setVista("admin_caja")}
         onDatosClick={() => setVista("datos")}
@@ -179,12 +187,7 @@ export default function Home() {
         {/* 2. CONFIGURACIÓN DE HABITACIONES */}
         {vista === "config" && (
           <div className="space-y-4">
-            <button
-              onClick={volverHabitaciones}
-              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors"
-            >
-              ← Volver a Habitaciones
-            </button>
+            
             <DirectorioHabitaciones
               habitaciones={habitaciones}
               onUpdate={() => cargarHabitaciones()}
@@ -210,7 +213,7 @@ export default function Home() {
               onClick={volverHabitaciones}
               className="text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 transition-colors"
             >
-              ← Volver a Habit++aciones
+              ← Volver a Habitaciones
             </button>
             <EstadoEstancias
               hab={habSeleccionada}
@@ -289,7 +292,19 @@ export default function Home() {
           </div>
         )}
 
-     {/* CAJA (VENTANA INTEGRADA) */}
+        {vista === "estadisticas" && (
+          <div className="p-4 sm:p-8 space-y-4">
+            <button
+              type="button"
+              onClick={() => setVista("finanzas")}
+              className="inline-flex items-center gap-2 bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-800 border border-slate-300 hover:border-slate-400 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition-all cursor-pointer"
+            >
+              <span>Volver a Finanzas</span>
+            </button>
+            <EstadisticasHotel onVolver={() => setVista("finanzas")} />
+          </div>
+        )}
+        {/* CAJA (VENTANA INTEGRADA) */}
         {vista === "caja" && (
           <div className="space-y-4">
             <GestionCaja
@@ -314,9 +329,9 @@ export default function Home() {
           <div className="p-4 sm:p-8">
             <button
               onClick={() => setVista("finanzas")}
-              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors"
+              className="inline-flex items-center gap-2 bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-800 border border-slate-300 hover:border-slate-400 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition-all cursor-pointer"
             >
-              ← Volver a Finanzas
+              Volver a Finanzas
             </button>
             <GestionEgresos usuarioActual={usuarioActivo} />
           </div>
@@ -326,9 +341,9 @@ export default function Home() {
           <div className="p-4 sm:p-8">
             <button
               onClick={() => setVista("finanzas")}
-              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] hover:text-slate-800 transition-colors mb-4"
+              className="inline-flex items-center gap-2 bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-800 border border-slate-300 hover:border-slate-400 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition-all cursor-pointer"
             >
-              ← Volver a Finanzas
+              Volver a Finanzas
             </button>
             <GestionIngresos usuario={usuarioActivo} />
           </div>
@@ -338,9 +353,9 @@ export default function Home() {
           <div className="space-y-4">
             <button
               onClick={() => setVista("finanzas")}
-              className="flex items-center gap-2 text-slate-500 font-black uppercase text-[10px] ml-4 sm:ml-8 mt-4 sm:mt-8"
+              className="inline-flex items-center gap-2 bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-800 border border-slate-300 hover:border-slate-400 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition-all cursor-pointer"
             >
-              ← Volver a Finanzas
+              Volver a Finanzas
             </button>
             <GestionIngresosHabitaciones usuarioActual={usuarioActivo} />
           </div>
