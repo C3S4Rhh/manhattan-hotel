@@ -42,7 +42,6 @@ function CambiarPasswordModal({ onClose }: { onClose: () => void }) {
           className="w-full p-3 sm:p-4 bg-slate-100 rounded-2xl mb-4 font-bold outline-none border-2 border-slate-100 focus:border-blue-500 text-sm"
           onChange={(e) => setPassword(e.target.value)}
         />
-        
         <div className="flex gap-2">
           <button
             onClick={onClose}
@@ -120,17 +119,7 @@ export function Navbar({
           📊 Finanzas
         </button>
       )}
-      {esAutorizado && (
-        <button
-          onClick={() => {
-            if (onCajaClick) onCajaClick();
-            setIsOpen(false);
-          }}
-          className="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white px-3 py-2 rounded-xl text-[10px] font-black transition-all border border-slate-700 uppercase tracking-wider whitespace-nowrap"
-        >
-          💼 Admin Caja
-        </button>
-      )}
+   
       {esAutorizado && (
         <button
           onClick={() => {
@@ -153,7 +142,7 @@ export function Navbar({
           💼 Caja
         </button>
       )}
-      {/* Botón exclusivo para  Reservas */}
+      {/* Botón exclusivo para Reservas */}
       <button
         onClick={onReservasClick}
         className="bg-teal-500/10 hover:bg-teal-600 text-teal-400 hover:text-white px-3 py-2 rounded-xl text-[10px] font-black transition-all border border-teal-500/20 uppercase tracking-wider whitespace-nowrap"
@@ -189,7 +178,7 @@ export function Navbar({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Botón Menú solo en móvil/ pantallas menores a lg */}
+            {/* Botón Menú solo en móvil / pantallas menores a lg */}
             <button
               onClick={() => setIsOpen(!isOpen)}
               className="lg:hidden bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-black transition-all border border-slate-700 flex items-center gap-1.5"
