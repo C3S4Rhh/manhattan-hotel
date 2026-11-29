@@ -216,7 +216,7 @@ export function VistaOpciones({
       icono: "💸",
       titulo: "Egresos",
       descripcion: "Registro y control de salidas y gastos operativos.",
-      visible: esAutorizado,
+      visible: esAdmin,
       onClick: () => {
         if (onEgresosClick) onEgresosClick();
         else setVista("egresos");
