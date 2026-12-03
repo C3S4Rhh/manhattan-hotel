@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import PanelPersonal from "./PanelPersonal";
 import { HistorialCambios } from "./HistorialCambios";
 import { HistorialCheckInOut } from "./HistorialCheckInOut";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
 
 interface VistaOpcionesProps {
   usuario: any;
@@ -84,12 +89,85 @@ export function VistaOpciones({
   onHistorialClick,
   onHistorialCheckInOutClick,
   onCajaChicaClick,
-  onEgresosClick,
 }: VistaOpcionesProps) {
   const [verUsuarios, setVerUsuarios] = useState(false);
   const [verCambiarPass, setVerCambiarPass] = useState(false);
   const [verHistorial, setVerHistorial] = useState(false);
   const [verHistorialCheckInOut, setVerHistorialCheckInOut] = useState(false);
+
+  // Estado para instalación PWA
+  const [deferredPrompt, setDeferredPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [yaInstalada, setYaInstalada] = useState(false);
+  const [mostrarGuiaManual, setMostrarGuiaManual] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const esStandalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      (window.navigator as any).standalone === true;
+    setYaInstalada(esStandalone);
+
+    if (window.__deferredInstallPrompt) {
+      setDeferredPrompt(window.__deferredInstallPrompt as BeforeInstallPromptEvent);
+    }
+
+    const onInstallReady = () => {
+      if (window.__deferredInstallPrompt) {
+        setDeferredPrompt(
+          window.__deferredInstallPrompt as BeforeInstallPromptEvent
+        );
+      }
+    };
+
+    const onBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      window.__deferredInstallPrompt = e;
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    const onAppInstalled = () => {
+      window.__deferredInstallPrompt = null;
+      setYaInstalada(true);
+      setDeferredPrompt(null);
+      setMostrarGuiaManual(false);
+    };
+
+    window.addEventListener("pwa-install-ready", onInstallReady);
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", onAppInstalled);
+
+    return () => {
+      window.removeEventListener("pwa-install-ready", onInstallReady);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", onAppInstalled);
+    };
+  }, []);
+
+  const handleInstalarApp = async () => {
+    if (yaInstalada) {
+      alert("La aplicación ya está instalada en este dispositivo.");
+      return;
+    }
+
+    const promptEvent =
+      deferredPrompt ||
+      (window.__deferredInstallPrompt as BeforeInstallPromptEvent | undefined) ||
+      null;
+
+    if (promptEvent) {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
+      if (outcome === "accepted") {
+        window.__deferredInstallPrompt = null;
+        setDeferredPrompt(null);
+      }
+      return;
+    }
+
+    setMostrarGuiaManual(true);
+  };
 
   const esAdmin = usuario?.rol === "administrador";
   const esAutorizado = [
@@ -212,15 +290,20 @@ export function VistaOpciones({
       onClick: () => setVerUsuarios(true),
     },
     {
-      id: "egresos",
-      icono: "💸",
-      titulo: "Egresos",
-      descripcion: "Registro y control de salidas y gastos operativos.",
-      visible: esAdmin,
-      onClick: () => {
-        if (onEgresosClick) onEgresosClick();
-        else setVista("egresos");
-      },
+      id: "instalar-app",
+      icono: "📲",
+      titulo: yaInstalada
+        ? "Aplicación instalada"
+        : deferredPrompt
+          ? "Instalar aplicación web"
+          : "Instalar en dispositivo",
+      descripcion: yaInstalada
+        ? "Ya estás usando la versión instalada en tu equipo."
+        : deferredPrompt
+          ? "Instala el sistema como app de escritorio o móvil con acceso directo."
+          : "Abre el acceso directo o instala la appweb desde tu navegador.",
+      visible: true,
+      onClick: handleInstalarApp,
     },
     {
       id: "cambiar-clave",
@@ -258,13 +341,20 @@ export function VistaOpciones({
               onClick={op.onClick}
               className="w-full text-left bg-white hover:bg-slate-50/90 border border-slate-200/90 hover:border-slate-300 rounded-2xl px-6 py-5 shadow-xs hover:shadow-md transition-all duration-200 group cursor-pointer"
             >
-              <div className="flex items-center gap-2.5">
-                <span className="text-base leading-none" aria-hidden="true">
-                  {op.icono}
-                </span>
-                <h2 className="text-base font-extrabold text-slate-900 group-hover:text-blue-600 transition-colors">
-                  {op.titulo}
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-base leading-none" aria-hidden="true">
+                    {op.icono}
+                  </span>
+                  <h2 className="text-base font-extrabold text-slate-900 group-hover:text-blue-600 transition-colors">
+                    {op.titulo}
+                  </h2>
+                </div>
+                {op.id === "instalar-app" && deferredPrompt && !yaInstalada && (
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-blue-50 text-blue-600 px-2.5 py-1 rounded-full">
+                     instalar
+                  </span>
+                )}
               </div>
               <p className="text-sm text-slate-500 mt-1.5 leading-snug">
                 {op.descripcion}
@@ -274,7 +364,48 @@ export function VistaOpciones({
         </div>
       </section>
 
-      {/* Modal Historial de Check-In y  Check-Out */}
+      {/* Modal Guía Manual de Instalación */}
+      {mostrarGuiaManual && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[200] flex items-center justify-center p-4">
+          <div className="bg-white p-6 sm:p-8 rounded-[2rem] w-full max-w-md shadow-2xl space-y-4">
+            <h3 className="font-black text-lg uppercase tracking-tight text-slate-900">
+              Instalar aplicación web
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Si el cuadro automático no aparece, puedes instalarla manualmente
+              desde el menú de tu navegador:
+            </p>
+            <ul className="text-xs text-slate-700 space-y-2 list-disc pl-5">
+              <li>
+                <strong>Chrome / Edge (PC):</strong> menú{" "}
+                <strong>⋮</strong> → <strong>Enviar, guardar y compartir</strong>{" "}
+                → <strong>Instalar página como aplicación...</strong>
+              </li>
+              <li>
+                <strong>Chrome (Android):</strong> menú <strong>⋮</strong> →{" "}
+                <strong>Instalar aplicación</strong> o{" "}
+                <strong>Agregar a pantalla principal</strong>.
+              </li>
+              <li>
+                <strong>Safari (iPhone / iPad):</strong> botón{" "}
+                <strong>Compartir</strong> →{" "}
+                <strong>Agregar a inicio</strong>.
+              </li>
+            </ul>
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setMostrarGuiaManual(false)}
+                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Historial de Check-In y Check-Out */}
       {verHistorialCheckInOut && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-6">
           <div className="w-full max-w-6xl relative max-h-[92vh] overflow-y-auto rounded-[2rem] bg-slate-100 shadow-2xl">
