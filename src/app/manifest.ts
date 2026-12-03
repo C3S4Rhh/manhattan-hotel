@@ -3,7 +3,7 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Hotel Manhattan",
-    short_name: "Manhattan",
+    short_name: "Hotel Manhattan",
     description: "Sistema de gestión hotelera y control de caja",
     start_url: "/",
     display: "standalone",
