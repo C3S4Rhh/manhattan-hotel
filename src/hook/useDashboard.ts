@@ -3,11 +3,11 @@ import { useEffect, useState } from 'react'
 import { authService } from '@/services/auth'
 import { habitacionesService } from '@/services/habitaciones'
 
-export function useDashboard() {
+export function useDashboard(onSeleccionOcupada?: (hab: any) => void) {
   const [habitaciones, setHabitaciones] = useState<any[]>([])
   const [usuarioActivo, setUsuarioActivo] = useState<any>(null)
   const [loading, setLoading] = useState(true)
-  
+
   const [mostrarModalIn, setMostrarModalIn] = useState(false)
   const [mostrarModalOut, setMostrarModalOut] = useState(false)
   const [habSeleccionada, setHabSeleccionada] = useState<any>(null)
@@ -37,12 +37,15 @@ export function useDashboard() {
     setHabSeleccionada(hab)
     if (hab.estado_actual === 'L') {
       setMostrarModalIn(true)
+    } else if (hab.estado_actual === 'O' && onSeleccionOcupada) {
+      setMostrarModalOut(false)
+      onSeleccionOcupada(hab)
     } else {
       setMostrarModalOut(true)
     }
   }
 
-  const habitacionesFiltradas = soloOcupadas 
+  const habitacionesFiltradas = soloOcupadas
     ? habitaciones.filter(h => h.estado_actual === 'O')
     : habitaciones
 
