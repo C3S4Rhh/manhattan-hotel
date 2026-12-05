@@ -53,25 +53,28 @@ export default function Home() {
     | "estadoestancias"
     | "estadisticas"
   >("inicio");
-
-  const {
-    habitacionesFiltradas,
-    usuarioActivo,
-    loading,
-    setUsuarioActivo,
-    mostrarModalIn,
-    setMostrarModalIn,
-    mostrarModalOut,
-    setMostrarModalOut,
-    habSeleccionada,
-    soloOcupadas,
-    setSoloOcupadas,
-    verHuespedes,
-    setVerHuespedes,
-    manejarSeleccion,
-    cargarHabitaciones,
-    habitaciones,
-  } = useDashboard();
+const {
+  habitacionesFiltradas,
+  usuarioActivo,
+  loading,
+  setUsuarioActivo,
+  mostrarModalIn,
+  setMostrarModalIn,
+  mostrarModalOut,
+  setMostrarModalOut,
+  habSeleccionada,
+  soloOcupadas,
+  setSoloOcupadas,
+  verHuespedes,
+  setVerHuespedes,
+  manejarSeleccion,
+  cargarHabitaciones,
+  habitaciones,
+} = useDashboard((hab) => {
+  if (hab?.estado_actual === "O") {
+    setVista("estadoestancias");
+  }
+});
 
   const [refresh, setRefresh] = useState(0);
   const {
