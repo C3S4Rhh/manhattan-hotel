@@ -207,25 +207,28 @@ export default function Home() {
           </div>
         )}
 
-        {vista === "estadoestancias" && (
-          <div className="space-y-6">
-            <button
-              onClick={volverHabitaciones}
-              className="text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 transition-colors"
-            >
-              ← Volver a Habitaciones
-            </button>
-            <EstadoEstancias
-              hab={habSeleccionada}
-              usuario={usuarioActivo}
-              onClose={volverHabitaciones}
-              onSuccess={() => {
-                volverHabitaciones();
-                cargarHabitaciones();
-              }}
-            />
-          </div>
-        )}
+ {vista === "estadoestancias" && (
+  <div className="space-y-6">
+    <button
+      onClick={volverHabitaciones}
+      className="text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 transition-colors"
+    >
+      ← Volver a Habitaciones
+    </button>
+    <EstadoEstancias
+      hab={habSeleccionada}
+      usuario={usuarioActivo}
+      onClose={volverHabitaciones}
+      onSuccess={() => {
+        volverHabitaciones();
+        cargarHabitaciones();
+      }}
+      onIrACheckout={() => {
+        setMostrarModalOut(true);
+      }}
+    />
+  </div>
+)}
 
         {/* 3. CENTRO DE HISTORIALES */}
         {vista === "centrohistorial" && (
