@@ -49,6 +49,24 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
     if (hab?.id) obtenerDatos()
   }, [hab?.id])
 
+  const obtenerPrecioUnitarioHosp = () => {
+    const diasBase = Number(registro?.cantidad_dias || 1)
+    const precioAcordado = Number(registro?.precio_acordado || 0)
+    if (precioAcordado > 0 && diasBase > 0) {
+      return Number((precioAcordado / diasBase).toFixed(2))
+    }
+    return Number(hab?.precio_base || registro?.habitaciones?.precio_base || 150)
+  }
+
+  const obtenerTotalDiasEstadia = () => {
+    const diasBase = Number(registro?.cantidad_dias || 0)
+    const extraActual = Number(diasExtra || 0)
+    if (diasBase > 0 || extraActual > 0) {
+      return Math.max(1, diasBase > 0 ? diasBase + extraActual : 1 + extraActual)
+    }
+    return 1
+  }
+
   const calcularSaldoFinal = () => {
     const precioTotalAcumulado = Number(registro?.precio_acordado || 0)
     const precioHabitacionActual = Number(
@@ -111,6 +129,8 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
         data: { user },
       } = await supabase.auth.getUser()
       const nuevoSaldo = Number(saldoFinal) - montoTotal
+      const totalDias = obtenerTotalDiasEstadia()
+      const precioUnitario = obtenerPrecioUnitarioHosp()
 
       const { data: sesionAbierta } = await supabase
         .from('caja_sesiones')
@@ -133,8 +153,9 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
             monto_qr: Number(qr),
             monto_saldo: nuevoSaldo,
             monto_a_cuenta: montoTotal,
+            cantidad_dias: totalDias,
             huesped_referencia: registro.nombre_huesped || 'Huésped',
-            observaciones: `Abono Hab. #${hab.numero} - ${registro.nombre_huesped}. Saldo restante: ${nuevoSaldo} Bs. Extra: ${diasExtra} día(s). Desc: ${descuentoMonto}Bs.`,
+            observaciones: `Abono Hab. #${hab.numero} - ${registro.nombre_huesped}. Saldo restante: ${nuevoSaldo} Bs. Extra: ${diasExtra} día(s). Desc: ${descuentoMonto}Bs. · Precio/día: Bs ${precioUnitario.toFixed(2)}`,
             fecha: new Date().toISOString(),
           },
         ])
@@ -217,6 +238,8 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
       if (authError || !user) throw new Error('Debes iniciar sesión.')
 
       const ahora = new Date().toISOString()
+      const totalDias = obtenerTotalDiasEstadia()
+      const precioUnitario = obtenerPrecioUnitarioHosp()
 
       if (saldoFinal > 0) {
         const { data: sesion } = await supabase
@@ -239,10 +262,11 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
             monto_qr: Number(qr),
             monto_a_cuenta: saldoFinal,
             monto_saldo: 0,
+            cantidad_dias: totalDias,
             huesped_referencia:
               registro.detalle_hospedaje_huespedes?.[0]?.clientes?.nombre ||
               'Checkout Hab. ' + hab.numero,
-            observaciones: `Checkout. Extra: ${diasExtra} día(s). Desc: ${descuentoMonto}Bs.`,
+            observaciones: `Checkout. Extra: ${diasExtra} día(s). Desc: ${descuentoMonto}Bs. · Precio/día: Bs ${precioUnitario.toFixed(2)}`,
           },
         ])
       }
