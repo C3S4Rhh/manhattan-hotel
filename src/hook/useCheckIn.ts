@@ -242,6 +242,9 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
     const qrTotalConsiderado =
       pagoQrHoy + (tipoPagoReserva === "qr" ? adelantoPrevioReserva : 0);
 
+    const divisorDias = diasEstadia > 0 ? diasEstadia : 1;
+    const precioUnitarioAcordado = Number(precioFinal) / divisorDias;
+
     try {
       // 1. Registro en tabla 'hospedajes'
       const { data: hospedaje, error: errorIns } = await supabase
@@ -312,7 +315,7 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
               monto_saldo: saldo,
               cantidad_dias: diasEstadia,
               huesped_referencia: nombreTitularFinal,
-              observaciones: `Check-In Hab. #${hab?.numero} por ${diasEstadia} día(s)${
+              observaciones: `Check-In Hab. #${hab?.numero} por ${diasEstadia} día(s) · Precio/día: Bs ${precioUnitarioAcordado.toFixed(2)}${
                 adelantoPrevioReserva > 0
                   ? ` (Adelanto reserva: Bs ${adelantoPrevioReserva})`
                   : ""
@@ -358,7 +361,7 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
         });
       }
 
-     // 5. Actualizar estado de la reserva si venía de una reserva
+      // 5. Actualizar estado de la reserva si venía de una reserva
       const idReserva = reservaOrigen?.id ?? reservaOrigen?.reserva_id;
       if (idReserva) {
         const { error: errorReserva } = await supabase
@@ -372,15 +375,12 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
       }
 
       // 6. Actualizar habitación (Estado Ocupada, Limpieza y PRECIO BASE ACTUALIZADO)
-      const divisorDias = diasEstadia > 0 ? diasEstadia : 1;
-      const nuevoPrecioUnitarioCalculado = Number(precioFinal) / divisorDias;
-
       const { error: errorHabitacion } = await supabase
         .from("habitaciones")
         .update({
           estado_actual: "O",
           estado_limpieza: estadoLimpieza,
-          precio_base: nuevoPrecioUnitarioCalculado,
+          precio_base: precioUnitarioAcordado,
         })
         .eq("id", hab.id);
 
