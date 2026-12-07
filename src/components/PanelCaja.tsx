@@ -3,15 +3,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { formatearFechaHoraBolivia } from "@/utils/formatoBolivia";
-import {
-  MovimientoUnificado,
-  obtenerDatosPlanilla,
-} from "@/utils/calculosPlanilla";
+import {MovimientoUnificado,obtenerDatosPlanilla,} from "@/utils/calculosPlanilla";
 import { generarPdfPlanilla } from "@/utils/pdfPlanilla";
-import {
-  ModalCerrarPlanilla,
-  ModalDetallePlanilla,
-} from "./ModalesPlanilla";
+import { ModalCerrarPlanilla, ModalDetallePlanilla } from "./ModalesPlanilla";
 
 interface PanelCajaProps {
   usuario: any;
@@ -135,57 +129,107 @@ export function PanelCaja({
   const qrTotalPlanilla =
     totales.totalQrIngresos + totales.totalExtrasQr - totales.gastosQr;
 
-  const dispararPdf = async (
-    modo: "descargar" | "visualizar",
-    sesion: any,
-  ) => {
-    const esCerrada = sesion?.estado === "cerrada";
-    const snap = sesion?.detalle_snapshot || {};
+const dispararPdf = async (modo: "descargar" | "visualizar", sesion: any) => {
+  const esCerrada = sesion?.estado === "cerrada";
+  const snap = sesion?.detalle_snapshot || {};
 
-    let movsPdf = esCerrada ? snap.movimientos_raw : movimientosRaw;
-    let extrasPdf = esCerrada ? snap.ingresos_extras : ingresosExtras;
-    let totsPdf = esCerrada ? snap.totales : totales;
+  let movsPdf = esCerrada ? [...(snap.movimientos_raw || [])] : movimientosRaw;
+  let extrasPdf = esCerrada ? snap.ingresos_extras : ingresosExtras;
+  let totsPdf = esCerrada ? snap.totales : totales;
 
-    if (
-      esCerrada &&
-      (!Array.isArray(movsPdf) ||
-        movsPdf.length === 0 ||
-        !Array.isArray(extrasPdf) ||
-        !totsPdf)
-    ) {
-      const datosHistoricos = await obtenerDatosPlanilla(
-        sesion.fecha_apertura,
-        sesion.fecha_cierre,
-      );
-      if (!Array.isArray(movsPdf) || movsPdf.length === 0) {
-        movsPdf = datosHistoricos.movimientosRaw;
-      }
-      if (!Array.isArray(extrasPdf) || extrasPdf.length === 0) {
-        extrasPdf = datosHistoricos.ingresosExtras;
-      }
-      if (!totsPdf) {
-        totsPdf = {
-          ingresosEfectivo: datosHistoricos.totales.totalEfectivoIngresos,
-          ingresosQr: datosHistoricos.totales.totalQrIngresos,
-          ingresosExtraEfectivo: datosHistoricos.totales.totalExtrasEfectivo,
-          ingresosExtraQr: datosHistoricos.totales.totalExtrasQr,
-          ingresosExtra: datosHistoricos.totales.totalExtras,
+  const faltanDatosEnMovs =
+    esCerrada &&
+    Array.isArray(movsPdf) &&
+    movsPdf.some(
+      (m: any) =>
+        Number(
+          m?.precio_habitacion ??
+            m?.precio_hospedaje ??
+            m?.hospedajes?.precio_acordado ??
+            m?.habitaciones?.precio_base ??
+            0,
+        ) <= 0 ||
+        (!m?.cantidad_dias &&
+          !m?.dias &&
+          !m?.hospedajes?.cantidad_dias &&
+          !m?.medios_dias_extra &&
+          !m?.hospedajes?.medios_dias_extra),
+    );
+
+  if (
+    esCerrada &&
+    (!Array.isArray(movsPdf) ||
+      movsPdf.length === 0 ||
+      !Array.isArray(extrasPdf) ||
+      !totsPdf ||
+      faltanDatosEnMovs)
+  ) {
+    const datosHistoricos = await obtenerDatosPlanilla(
+      sesion.fecha_apertura,
+      sesion.fecha_cierre,
+    );
+
+    if (!Array.isArray(movsPdf) || movsPdf.length === 0) {
+      movsPdf = datosHistoricos.movimientosRaw;
+    } else if (Array.isArray(datosHistoricos.movimientosRaw)) {
+      movsPdf = movsPdf.map((m: any) => {
+        const match = datosHistoricos.movimientosRaw.find(
+          (h: any) =>
+            (m?.id && h?.id && String(m.id) === String(h.id)) ||
+            (m?.id_hospedaje &&
+              h?.id_hospedaje &&
+              String(m.id_hospedaje) === String(h.id_hospedaje) &&
+              m?.fecha === h?.fecha),
+        );
+        if (!match) return m;
+
+        return {
+          ...match,
+          ...m,
+          habitaciones: m.habitaciones || match.habitaciones,
+          hospedajes: m.hospedajes || match.hospedajes,
+          precio_habitacion:
+            Number(m.precio_habitacion ?? m.precio_hospedaje ?? 0) > 0
+              ? m.precio_habitacion ?? m.precio_hospedaje
+              : (match as any).precio_habitacion ??
+                match.hospedajes?.precio_acordado ??
+                match.habitaciones?.precio_base ??
+                0,
+          cantidad_dias:
+            m.cantidad_dias ??
+            m.dias ??
+            m.hospedajes?.cantidad_dias ??
+            (match as any).cantidad_dias ??
+            match.hospedajes?.cantidad_dias ??
+            null,
         };
-      }
+      });
     }
 
-    generarPdfPlanilla({
-      modo,
-      sesion,
-      usuarioNombre:
-        sesion?.usuario_cierre?.nombre ||
-        snap.cerro ||
-        usuario?.nombre,
-      movimientosRawActual: movsPdf || [],
-      ingresosExtrasActual: extrasPdf || [],
-      totalesActual: totsPdf,
-    });
-  };
+    if (!Array.isArray(extrasPdf) || extrasPdf.length === 0) {
+      extrasPdf = datosHistoricos.ingresosExtras;
+    }
+    if (!totsPdf) {
+      totsPdf = {
+        ingresosEfectivo: datosHistoricos.totales.totalEfectivoIngresos,
+        ingresosQr: datosHistoricos.totales.totalQrIngresos,
+        ingresosExtraEfectivo: datosHistoricos.totales.totalExtrasEfectivo,
+        ingresosExtraQr: datosHistoricos.totales.totalExtrasQr,
+        ingresosExtra: datosHistoricos.totales.totalExtras,
+      };
+    }
+  }
+
+  generarPdfPlanilla({
+    modo,
+    sesion,
+    usuarioNombre:
+      sesion?.usuario_cierre?.nombre || snap.cerro || usuario?.nombre,
+    movimientosRawActual: movsPdf || [],
+    ingresosExtrasActual: extrasPdf || [],
+    totalesActual: totsPdf,
+  });
+};
 
   const confirmarCerrarPlanilla = async () => {
     if (!sesionActiva || procesando) return;
@@ -324,12 +368,12 @@ export function PanelCaja({
                 {formatearFechaHoraBolivia(sesionActiva.fecha_apertura)} BO
               </p>
               <h2 className="text-lg font-extrabold text-slate-900">
-                Planilla {formatearFechaHoraBolivia(sesionActiva.fecha_apertura)}
+                Planilla{" "}
+                {formatearFechaHoraBolivia(sesionActiva.fecha_apertura)}
               </h2>
               <p className="text-xs text-slate-500">
-                Abierta{" "}
-                {formatearFechaHoraBolivia(sesionActiva.fecha_apertura)} ·{" "}
-                {movimientosPlanilla.length} movimientos
+                Abierta {formatearFechaHoraBolivia(sesionActiva.fecha_apertura)}{" "}
+                · {movimientosPlanilla.length} movimientos
               </p>
             </div>
 
