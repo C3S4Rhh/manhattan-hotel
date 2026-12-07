@@ -19,7 +19,9 @@ export async function obtenerDatosPlanilla(
 ) {
   let movsQuery = supabase
     .from("caja_movimientos")
-    .select("*, habitaciones(numero), usuarios(nombre)")
+    .select(
+      "*, habitaciones(numero, precio_base), hospedajes(id, id_habitacion, nombre_huesped, fecha_ingreso, fecha_salida, precio_acordado, cantidad_dias, medios_dias_extra), usuarios(nombre)",
+    )
     .gte("fecha", fechaApertura);
 
   let gtsQuery = supabase
@@ -55,11 +57,127 @@ export async function obtenerDatosPlanilla(
     usuariosQuery,
   ]);
 
-  const movimientosRaw = movsRes.data || [];
+  const rawList = movsRes.data || [];
   const gastosRaw = gtsRes.data || [];
   const ingresosExtras = extRes.data || [];
   const turnosPlanilla = cajasRes.data || [];
   const usuariosList = usuariosRes.data || [];
+
+  // Respaldo de hospedajes para movimientos sin id_hospedaje directo
+  const necesitaRespaldoHospedajes = rawList.some(
+    (m: any) =>
+      !m.hospedajes &&
+      (m.nro_habitacion || m.id_habitacion || m.huesped_referencia),
+  );
+
+  let hospedajesRespaldo: any[] = [];
+  if (necesitaRespaldoHospedajes) {
+    const { data: hospData } = await supabase
+      .from("hospedajes")
+      .select(
+        "id, id_habitacion, nombre_huesped, fecha_ingreso, fecha_salida, precio_acordado, cantidad_dias, medios_dias_extra, habitaciones(numero, precio_base)",
+      )
+      .order("fecha_ingreso", { ascending: false })
+      .limit(200);
+    hospedajesRespaldo = hospData || [];
+  }
+
+  const movimientosRaw = rawList.map((m: any) => {
+    const hospDirecto = Array.isArray(m.hospedajes)
+      ? m.hospedajes[0]
+      : m.hospedajes;
+    const habDirecta = Array.isArray(m.habitaciones)
+      ? m.habitaciones[0]
+      : m.habitaciones;
+
+    let hospRespaldo = hospDirecto;
+    if (!hospRespaldo && hospedajesRespaldo.length > 0) {
+      const fechaMovMs = m.fecha ? new Date(m.fecha).getTime() : 0;
+      const nroHabMov = String(
+        habDirecta?.numero || m.nro_habitacion || "",
+      ).trim();
+      const huespedMov = String(m.huesped_referencia || "")
+        .toLowerCase()
+        .trim();
+
+      hospRespaldo =
+        hospedajesRespaldo.find((h: any) => {
+          const hHab = Array.isArray(h.habitaciones)
+            ? h.habitaciones[0]
+            : h.habitaciones;
+          const coincideHab =
+            (m.id_habitacion &&
+              h.id_habitacion &&
+              String(m.id_habitacion) === String(h.id_habitacion)) ||
+            (nroHabMov && hHab?.numero && String(hHab.numero) === nroHabMov);
+
+          const coincideNombre =
+            huespedMov &&
+            h.nombre_huesped &&
+            (String(h.nombre_huesped).toLowerCase().includes(huespedMov) ||
+              huespedMov.includes(String(h.nombre_huesped).toLowerCase()));
+
+          const iniMs = h.fecha_ingreso
+            ? new Date(h.fecha_ingreso).getTime() - 24 * 60 * 60 * 1000
+            : 0;
+          const finMs = h.fecha_salida
+            ? new Date(h.fecha_salida).getTime() + 24 * 60 * 60 * 1000
+            : Date.now() + 24 * 60 * 60 * 1000;
+          const enRango =
+            !fechaMovMs || (fechaMovMs >= iniMs && fechaMovMs <= finMs);
+
+          return (coincideHab || coincideNombre) && enRango;
+        }) || null;
+    }
+
+    const habRespaldo =
+      habDirecta ||
+      (hospRespaldo?.habitaciones
+        ? Array.isArray(hospRespaldo.habitaciones)
+          ? hospRespaldo.habitaciones[0]
+          : hospRespaldo.habitaciones
+        : null);
+
+    const precioAcordado = Number(hospRespaldo?.precio_acordado || 0);
+    const precioBase = Number(habRespaldo?.precio_base || 0);
+    const precioCalculado =
+      Number(m.precio_habitacion || m.precio_hospedaje || 0) > 0
+        ? Number(m.precio_habitacion || m.precio_hospedaje)
+        : precioAcordado > 0
+          ? precioAcordado
+          : precioBase;
+
+    const diasBase = Number(
+      m.cantidad_dias ?? hospRespaldo?.cantidad_dias ?? 0,
+    );
+    const diasExtra = Number(hospRespaldo?.medios_dias_extra || 0);
+    const matchExtraObs = String(m.observaciones || "").match(
+      /Extra:\s*(\d+(?:\.\d+)?)\s*d[ií]a/i,
+    );
+    const extraObs = matchExtraObs ? Number(matchExtraObs[1]) : 0;
+    const extraTotal = Math.max(diasExtra, extraObs);
+
+    let totalDias: number | null = null;
+    if (diasBase > 0 && extraTotal > 0) {
+      // Si diasBase ya incluye los días extra (ej. 21 cuando extra es 20), no duplicar
+      totalDias =
+        diasBase > extraTotal && diasBase > 1
+          ? Math.ceil(diasBase)
+          : Math.ceil(diasBase + extraTotal);
+    } else if (diasBase > 0) {
+      totalDias = Math.ceil(diasBase);
+    } else if (extraTotal > 0) {
+      totalDias = Math.ceil(1 + extraTotal);
+    }
+
+    return {
+      ...m,
+      habitaciones: habRespaldo || m.habitaciones,
+      hospedajes: hospRespaldo || m.hospedajes,
+      precio_habitacion: precioCalculado,
+      cantidad_dias: totalDias,
+    };
+  });
 
   const mapaUsuarios = new Map<string, string>();
   usuariosList.forEach((u: any) => {
