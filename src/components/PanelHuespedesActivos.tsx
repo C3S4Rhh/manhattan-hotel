@@ -16,6 +16,7 @@ interface PanelHuespedesActivosProps {
 }
 
 type PestanaAlojados = "alojados" | "salidas" | "clientes";
+type OrdenAlojados = "llegada" | "habitacion";
 
 // Hora fija de salida estimada: 13:00 (1:00 p. m.)
 const HORA_SALIDA_ESTIMADA = 13;
@@ -160,6 +161,20 @@ function calcularTiempoAjustado(salidaDate: Date, ahoraMs: number): {
   };
 }
 
+function compararHabitaciones(a: any, b: any): number {
+  const numA = String(a?.hospedajes?.habitaciones?.numero ?? a?.habitacion_nro ?? "").trim();
+  const numB = String(b?.hospedajes?.habitaciones?.numero ?? b?.habitacion_nro ?? "").trim();
+
+  const parsedA = Number(numA);
+  const parsedB = Number(numB);
+
+  if (!Number.isNaN(parsedA) && !Number.isNaN(parsedB) && numA !== "" && numB !== "") {
+    return parsedA - parsedB;
+  }
+
+  return numA.localeCompare(numB, "es", { numeric: true, sensitivity: "base" });
+}
+
 export function PanelHuespedesActivos({
   habitaciones = [],
   clientes: clientesProp,
@@ -176,30 +191,37 @@ export function PanelHuespedesActivos({
   const listaClientes = clientesProp ?? todosLosClientes ?? [];
 
   const [pestana, setPestana] = useState<PestanaAlojados>("alojados");
+  const [ordenAlojados, setOrdenAlojados] = useState<OrdenAlojados>("llegada");
   const [busqueda, setBusqueda] = useState("");
 
   const huespedesFiltrados = useMemo(() => {
     const texto = busqueda.trim().toLowerCase();
-    if (!texto) return huespedes;
+    const base = !texto
+      ? [...huespedes]
+      : huespedes.filter((h) => {
+          const nombre = String(
+            h.clientes?.nombre ?? h.hospedajes?.nombre_huesped ?? ""
+          ).toLowerCase();
+          const documento = String(h.clientes?.documento ?? "").toLowerCase();
+          const profesion = String(h.clientes?.profesion ?? "").toLowerCase();
+          const habitacion = String(
+            h.hospedajes?.habitaciones?.numero ?? h.habitacion_nro ?? ""
+          ).toLowerCase();
 
-    return huespedes.filter((h) => {
-      const nombre = String(
-        h.clientes?.nombre ?? h.hospedajes?.nombre_huesped ?? ""
-      ).toLowerCase();
-      const documento = String(h.clientes?.documento ?? "").toLowerCase();
-      const profesion = String(h.clientes?.profesion ?? "").toLowerCase();
-      const habitacion = String(
-        h.hospedajes?.habitaciones?.numero ?? h.habitacion_nro ?? ""
-      ).toLowerCase();
+          return (
+            nombre.includes(texto) ||
+            documento.includes(texto) ||
+            profesion.includes(texto) ||
+            habitacion.includes(texto)
+          );
+        });
 
-      return (
-        nombre.includes(texto) ||
-        documento.includes(texto) ||
-        profesion.includes(texto) ||
-        habitacion.includes(texto)
-      );
-    });
-  }, [huespedes, busqueda]);
+    if (ordenAlojados === "habitacion") {
+      return base.sort(compararHabitaciones);
+    }
+
+    return base;
+  }, [huespedes, busqueda, ordenAlojados]);
 
   const salidasPendientes = useMemo(() => {
     const texto = busqueda.trim().toLowerCase();
@@ -371,7 +393,6 @@ export function PanelHuespedesActivos({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          
           {/* Botón Pendientes de Salida */}
           <button
             type="button"
@@ -400,7 +421,7 @@ export function PanelHuespedesActivos({
               onClick={onVolverHabitaciones}
               className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition-colors cursor-pointer"
             >
-               Habitaciones
+              Habitaciones
             </button>
           )}
         </div>
@@ -438,16 +459,15 @@ export function PanelHuespedesActivos({
           </span>
         </button>
 
-          {onHistorialesClick && (
-            <button
-              type="button"
-              onClick={onHistorialesClick}
-              className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-extrabold transition-colors cursor-pointer"
-            >
-              Centro de historiales
-            </button>
-          )}
-
+        {onHistorialesClick && (
+          <button
+            type="button"
+            onClick={onHistorialesClick}
+            className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-extrabold transition-colors cursor-pointer"
+          >
+            Centro de historiales
+          </button>
+        )}
       </div>
 
       {/* Tarjeta principal con tabla */}
@@ -463,7 +483,9 @@ export function PanelHuespedesActivos({
             </h2>
             <p className="text-slate-400 text-[10px] font-bold uppercase tracking-[0.25em] mt-1">
               {pestana === "alojados"
-                ? "Directorio Detallado de Huéspedes"
+                ? ordenAlojados === "habitacion"
+                  ? "Ordenado por Número de Habitación"
+                  : "Ordenado por Llegada"
                 : pestana === "salidas"
                   ? "Salida Est. 13:00 · +7h 42m Vencido · +8h 2m Restante"
                   : "Clientes Registrados en el Sistema"}
@@ -471,6 +493,33 @@ export function PanelHuespedesActivos({
           </div>
 
           <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+            {pestana === "alojados" && (
+              <div className="inline-flex items-center bg-slate-800 p-1 rounded-2xl border border-slate-700 w-full sm:w-auto justify-center">
+                <button
+                  type="button"
+                  onClick={() => setOrdenAlojados("llegada")}
+                  className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase transition-all cursor-pointer ${
+                    ordenAlojados === "llegada"
+                      ? "bg-emerald-500 text-slate-950"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Llegada
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrdenAlojados("habitacion")}
+                  className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase transition-all cursor-pointer ${
+                    ordenAlojados === "habitacion"
+                      ? "bg-emerald-500 text-slate-950"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Habitación
+                </button>
+              </div>
+            )}
+
             <div className="relative w-full sm:w-72">
               <input
                 type="text"
@@ -804,7 +853,7 @@ export function PanelHuespedesActivos({
             {clientesFiltrados.length === 0 && (
               <div className="p-16 text-center">
                 <p className="text-slate-400 font-black uppercase text-xs italic tracking-widest">
-                  No hay clientes registrados que coincidan
+                  No hay clientes registrados para mostrar
                 </p>
               </div>
             )}
