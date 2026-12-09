@@ -882,9 +882,18 @@ export function EstadoEstancias({
 
           {/* Tabla de Control Diario */}
           <div className="space-y-3">
-            <h3 className="text-xs font-black text-slate-500 uppercase tracking-widest">
-              Seguimiento de Días y Saldos
-            </h3>
+            <div className="relative flex items-center w-full">
+              <h3 className="text-xs font-black text-slate-500 uppercase tracking-widest">
+                Seguimiento de Días y Saldos
+              </h3>
+
+              {historialDias.length > 0 && (
+                <span className="absolute left-1/2 -translate-x-1/2 bg-red-500/20 border border-red-400/40 text-red-700 text-xs font-bold px-3 py-1 rounded-full">
+                  {historialDias.length}{" "}
+                  {historialDias.length === 1 ? "noche" : "noches"}
+                </span>
+              )}
+            </div>
 
             <div className="border border-slate-100 rounded-2xl overflow-hidden shadow-sm">
               <table className="w-full text-left border-collapse">
@@ -893,9 +902,9 @@ export function EstadoEstancias({
                     <th className="p-3">Fecha</th>
                     <th className="p-3 text-center">Nº Personas</th>
                     <th className="p-3 text-right">Precio Hab.</th>
-                    <th className="p-3 text-right">A Cuenta</th>
+                    <th className="p-3 text-right">Total</th>
                     <th className="p-3 text-center">Medio Pago</th>
-                    <th className="p-3 text-right">Saldo Total</th>
+                    <th className="p-3 text-right"></th>
                     <th className="p-3">Responsable</th>
                   </tr>
                 </thead>
@@ -962,25 +971,23 @@ export function EstadoEstancias({
         </div>
 
         {/* Footer */}
-       {/* Footer */}
-<div className="p-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-3 shrink-0">
- 
-
-  {onIrACheckout && registro?.estado === "activo" && (
-    <button
-      onClick={() => onIrACheckout({ hab, hospedaje: registro })}
-      className="bg-rose-600 text-white font-bold px-5 py-2.5 rounded-xl uppercase text-xs hover:bg-rose-700 transition-all shadow-sm"
-    >
-      Ir a gestion de salida
-    </button>
-  )}
-   <button
-    onClick={onClose}
-    className="bg-slate-200 text-slate-600 font-bold px-5 py-2.5 rounded-xl uppercase text-xs hover:bg-slate-300 transition-all"
-  >
-    Cerrar Vista
-  </button>
-</div>
+        {/* Footer */}
+        <div className="p-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-3 shrink-0">
+          {onIrACheckout && registro?.estado === "activo" && (
+            <button
+              onClick={() => onIrACheckout({ hab, hospedaje: registro })}
+              className="bg-rose-600 text-white font-bold px-5 py-2.5 rounded-xl uppercase text-xs hover:bg-rose-700 transition-all shadow-sm"
+            >
+              Ir a gestion de salida
+            </button>
+          )}
+          <button
+            onClick={onClose}
+            className="bg-slate-200 text-slate-600 font-bold px-5 py-2.5 rounded-xl uppercase text-xs hover:bg-slate-300 transition-all"
+          >
+            Cerrar Vista
+          </button>
+        </div>
       </div>
     </div>
   );
