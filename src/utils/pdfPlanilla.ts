@@ -26,7 +26,20 @@ interface OpcionesPdf {
   };
 }
 
-function obtenerPrecioHabitacion(movimiento: any, diasEstadia: number): number {
+function extraerPrecioPorDiaDeObs(obs?: string): number {
+  if (!obs) return 0;
+  const match = String(obs).match(
+    /Precio\/d[ií]a:\s*(?:Bs\.?\s*)?(\d+(?:[.,]\d+)?)/i
+  );
+  if (!match) return 0;
+  return Number(match[1].replace(",", ".")) || 0;
+}
+
+function obtenerPrecioHabitacion(
+  movimiento: any,
+  diasEstadia: number,
+  textoObs = ""
+): number {
   const hosp = Array.isArray(movimiento?.hospedajes)
     ? movimiento.hospedajes[0]
     : movimiento?.hospedajes;
@@ -35,13 +48,13 @@ function obtenerPrecioHabitacion(movimiento: any, diasEstadia: number): number {
     : movimiento?.habitaciones;
 
   const candidatosDirectos = [
+    hab?.precio_base,
     movimiento?.precio_habitacion,
     movimiento?.precio_hospedaje,
     movimiento?.precio_unitario,
     movimiento?.precio_dia,
-    hosp?.precio_acordado,
     hosp?.precio_habitacion,
-    hab?.precio_base,
+    hosp?.precio_acordado,
   ];
 
   for (const val of candidatosDirectos) {
@@ -49,59 +62,39 @@ function obtenerPrecioHabitacion(movimiento: any, diasEstadia: number): number {
     if (num > 0) return num;
   }
 
+  const precioObs = extraerPrecioPorDiaDeObs(textoObs);
+  if (precioObs > 0) return precioObs;
+
   const montoTotal = Number(movimiento?.monto_total ?? 0);
   if (montoTotal > 0 && diasEstadia > 0) {
-    return montoTotal / diasEstadia;
+    return Number((montoTotal / diasEstadia).toFixed(2));
   }
 
   return 0;
 }
 
-function extraerDiasExtraDeObs(obs?: string): number {
-  if (!obs) return 0;
-  const match = String(obs).match(/Extra:\s*(\d+(?:[.,]\d+)?)\s*d[ií]a/i);
-  if (!match) return 0;
-  return Number(match[1].replace(",", ".")) || 0;
-}
-
-function extraerDiasDeObs(obs?: string): number {
-  if (!obs) return 0;
-  const match = String(obs).match(/por\s+(\d+(?:[.,]\d+)?)\s*d[ií]a/i);
-  if (!match) return 0;
-  return Number(match[1].replace(",", ".")) || 0;
-}
-
 function calcularDiasEstadia(m: any, textoObs: string): number {
-  const hosp = Array.isArray(m?.hospedajes) ? m.hospedajes[0] : m?.hospedajes;
+  const montoPagado =
+    Number(m?.monto_a_cuenta || 0) ||
+    Number(m?.monto_efectivo || 0) + Number(m?.monto_qr || 0) ||
+    Number(m?.monto_total || 0);
 
-  const diasMov = Number(m?.cantidad_dias || m?.dias || 0);
-  const diasHosp = Number(hosp?.cantidad_dias || m?.dias_hospedaje || 0);
-  const diasObs = extraerDiasDeObs(textoObs);
-
-  const extraMov = Number(m?.medios_dias_extra || 0);
-  const extraHosp = Number(hosp?.medios_dias_extra || 0);
-  const extraObs = extraerDiasExtraDeObs(textoObs);
-  const extra = Math.max(extraHosp, extraMov, extraObs);
-
-  const diasRegistrados = Math.max(diasHosp, diasMov, diasObs);
-
-  // Si ya hay días registrados mayores a 1 y ya incluyen el extra (ej. 21 con 20 extra), no duplicar
-  if (diasRegistrados > 0) {
-    if (extra > 0 && diasRegistrados <= 1 + extra && diasMov <= 1 && diasHosp <= 1) {
-      return 1 + extra;
-    }
-    return diasRegistrados;
-  }
-
-  if (extra > 0) {
-    return 1 + extra;
-  }
-
-  if (/check-?in/i.test(textoObs)) {
+  if (
+    montoPagado > 0 ||
+    /check-?in|abono|checkout|salida/i.test(textoObs) ||
+    Number(m?.cantidad_dias || m?.dias || 0) > 0
+  ) {
     return 1;
   }
 
   return 0;
+}
+
+function sanitizarNombreArchivo(nombre: string): string {
+  return String(nombre || "")
+    .replace(/[\\/:*?"<>|]+/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function generarPdfPlanilla({
@@ -135,45 +128,51 @@ export function generarPdfPlanilla({
     ? Number(
         snap.totales?.ingresosEfectivo ??
           totalesActual?.totalEfectivoIngresos ??
-          0,
+          0
       )
     : Number(
         totalesActual?.totalEfectivoIngresos ??
           snap.totales?.ingresosEfectivo ??
-          0,
+          0
       );
 
   const qrIngHab = esHistorica
     ? Number(
-        snap.totales?.ingresosQr ?? totalesActual?.totalQrIngresos ?? 0,
+        snap.totales?.ingresosQr ?? totalesActual?.totalQrIngresos ?? 0
       )
     : Number(
-        totalesActual?.totalQrIngresos ?? snap.totales?.ingresosQr ?? 0,
+        totalesActual?.totalQrIngresos ?? snap.totales?.ingresosQr ?? 0
       );
 
   const extEf = esHistorica
     ? Number(
         snap.totales?.ingresosExtraEfectivo ??
           totalesActual?.totalExtrasEfectivo ??
-          0,
+          0
       )
     : Number(
         totalesActual?.totalExtrasEfectivo ??
           snap.totales?.ingresosExtraEfectivo ??
-          0,
+          0
       );
 
   const extQr = esHistorica
     ? Number(
-        snap.totales?.ingresosExtraQr ?? totalesActual?.totalExtrasQr ?? 0,
+        snap.totales?.ingresosExtraQr ?? totalesActual?.totalExtrasQr ?? 0
       )
     : Number(
-        totalesActual?.totalExtrasQr ?? snap.totales?.ingresosExtraQr ?? 0,
+        totalesActual?.totalExtrasQr ?? snap.totales?.ingresosExtraQr ?? 0
       );
 
   const extTot = extEf + extQr;
 
+  const fechaReferenciaCierre = sesion.fecha_cierre || new Date().toISOString();
   const fechaFormatted = formatearFechaTituloBolivia(sesion.fecha_apertura);
+  const fechaCierreTitulo = formatearFechaTituloBolivia(fechaReferenciaCierre);
+  const nombreArchivo = sanitizarNombreArchivo(
+    `PLANILLA CIERRE ${fechaCierreTitulo}.pdf`
+  );
+
   const doc = new jsPDF("l", "mm", "letter");
 
   doc.setFontSize(14);
@@ -185,24 +184,24 @@ export function generarPdfPlanilla({
   doc.text(
     `Fecha de Apertura (BO): ${formatearFechaHoraBolivia(sesion.fecha_apertura)}`,
     14,
-    22,
+    22
   );
   doc.text(
     `Fecha de Cierre / Reporte (BO): ${formatearFechaHoraBolivia(
-      sesion.fecha_cierre || new Date().toISOString(),
+      fechaReferenciaCierre
     )}`,
     14,
-    27,
+    27
   );
   doc.text(
     `Operador ADM: ${snap.cerro || usuarioNombre || "ADM"}`,
     14,
-    32,
+    32
   );
   doc.text(
     `Monto Inicial en Efectivo: ${Number(sesion.monto_inicial || 0).toFixed(2)} Bs.`,
     14,
-    37,
+    37
   );
 
   autoTable(doc, {
@@ -216,7 +215,6 @@ export function generarPdfPlanilla({
         "Hab.",
         "Estadía",
         "Precio hos.",
-        "Total Pagar",
         "Efectivo",
         "QR",
         "A cuenta",
@@ -232,14 +230,7 @@ export function generarPdfPlanilla({
       const textoObs = partesObs.length > 0 ? partesObs.join(" | ") : "-";
 
       const totalEstadia = calcularDiasEstadia(m, textoObs);
-      const precioHos = obtenerPrecioHabitacion(m, totalEstadia);
-      const montoTotalMov = Number(m.monto_total || 0);
-      const totalAPagar =
-        montoTotalMov > 0
-          ? montoTotalMov
-          : totalEstadia > 0 && precioHos > 0
-            ? totalEstadia * precioHos
-            : 0;
+      const precioHos = obtenerPrecioHabitacion(m, totalEstadia, textoObs);
 
       const habObj = Array.isArray(m.habitaciones)
         ? m.habitaciones[0]
@@ -254,7 +245,6 @@ export function generarPdfPlanilla({
         habObj?.numero || m.nro_habitacion || "-",
         totalEstadia > 0 ? totalEstadia.toString() : "-",
         `${precioHos.toFixed(2)} Bs.`,
-        `${totalAPagar.toFixed(2)} Bs.`,
         `${Number(m.monto_efectivo || 0).toFixed(2)} Bs.`,
         `${Number(m.monto_qr || 0).toFixed(2)} Bs.`,
         `${Number(m.monto_reserva || 0).toFixed(2)} Bs.`,
@@ -337,14 +327,14 @@ export function generarPdfPlanilla({
   doc.text(
     `TOTAL INGRESOS: ${totalGeneralIngresos.toFixed(2)} Bs.`,
     14,
-    currentY + 18 + offsetExtra,
+    currentY + 18 + offsetExtra
   );
   doc.setFont("helvetica", "normal");
   doc.text(`Total QR: ${(extQr + qrIngHab).toFixed(2)} Bs.`, 14, currentY + 28);
   doc.text(
     `Total EF: ${(extEf + efIngHab).toFixed(2)} Bs.`,
     14,
-    currentY + 32,
+    currentY + 32
   );
 
   const signatureY = currentY + 35 + offsetExtra;
@@ -359,12 +349,13 @@ export function generarPdfPlanilla({
     `Nombre: ${usuarioNombre || "ADMIN"}`,
     139.5,
     signatureY + 11,
-    { align: "center" },
+    { align: "center" }
   );
 
   if (modo === "descargar") {
-    doc.save(`PLANILLA ${fechaFormatted}.pdf`);
+    doc.save(nombreArchivo);
   } else {
+    doc.setProperties({ title: nombreArchivo.replace(/\.pdf$/i, "") });
     const pdfBlob = doc.output("blob");
     const pdfUrl = URL.createObjectURL(pdfBlob);
     window.open(pdfUrl, "_blank");
