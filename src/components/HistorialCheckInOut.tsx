@@ -22,7 +22,7 @@ interface MovimientoHistorial {
 
 export function HistorialCheckInOut({
   usuario,
-  onVolverHabitaciones,
+  
 }: {
   usuario: any;
   onVolverHabitaciones: () => void;
@@ -222,12 +222,7 @@ export function HistorialCheckInOut({
             </p>
           </div>
 
-          <button
-            onClick={onVolverHabitaciones}
-            className="self-start sm:self-auto bg-white hover:bg-slate-50 text-slate-800 font-semibold text-xs px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm transition"
-          >
-            ← Habitaciones
-          </button>
+          
         </div>
 
         {/* Tarjeta contenedora */}
@@ -344,7 +339,7 @@ export function HistorialCheckInOut({
         </div>
       </div>
 
-      {/* Modal EstadoEstancias  */}
+      {/* Modal EstadoEstancias */}
       {habSeleccionada && (
         <EstadoEstancias
           hab={habSeleccionada}
