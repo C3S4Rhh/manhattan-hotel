@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { registrarReservaConAdelanto } from "@/services/reservaService";
 import { supabase } from "@/lib/supabase";
 
@@ -53,6 +53,42 @@ function sumarDiasIso(iso: string, dias: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function calcularDiasReserva(
+  isoInicio: string,
+  isoFin: string,
+  modoHora: "unknown" | "known",
+  horaLlegada: string
+): number {
+  const [ai, mi, di] = isoInicio.split("-").map(Number);
+  const [af, mf, df] = isoFin.split("-").map(Number);
+  const inicio = new Date(ai, mi - 1, di);
+  const fin = new Date(af, mf - 1, df);
+  if (inicio >= fin) return 1;
+
+  const diffTime = fin.getTime() - inicio.getTime();
+  const diasNoches = Math.round(diffTime / (1000 * 60 * 60 * 24));
+
+  const horaEfectiva = modoHora === "known" ? horaLlegada : "14:00";
+  const [horaStr, minutoStr] = horaEfectiva.split(":");
+  const horaInt = parseInt(horaStr) || 14;
+  const minutoInt = parseInt(minutoStr) || 0;
+
+  const minutosTotalesLlegada = horaInt * 60 + minutoInt;
+  const minutosPermitidosInicio = 5 * 60;
+  const minutosPermitidosFin = 13 * 60;
+
+  let dias = diasNoches;
+  const esHoraCortesia =
+    minutosTotalesLlegada >= minutosPermitidosInicio &&
+    minutosTotalesLlegada < minutosPermitidosFin;
+
+  if (!esHoraCortesia && horaInt < 13) {
+    dias = diasNoches + 1;
+  }
+
+  return Math.max(1, dias);
+}
+
 export function FormularioReserva({
   onBack,
   onCreated,
@@ -66,6 +102,13 @@ export function FormularioReserva({
   const [hospedajesActivos, setHospedajesActivos] = useState<any[]>([]);
   const [usuarioActual, setUsuarioActual] = useState<string>("Administrador");
   const [cargando, setCargando] = useState(false);
+
+  const [modoDistribucion, setModoDistribucion] = useState<"igual" | "manual">(
+    "igual"
+  );
+  const [adelantosManuales, setAdelantosManuales] = useState<
+    Record<string, number>
+  >({});
 
   const arrivalPickerRef = useRef<HTMLInputElement>(null);
   const departurePickerRef = useRef<HTMLInputElement>(null);
@@ -169,6 +212,43 @@ export function FormularioReserva({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onBack, cargando]);
+
+  // Mantiene adelantosManuales sincronizado cuando cambian las habitaciones seleccionadas
+  useEffect(() => {
+    setAdelantosManuales((prev) => {
+      const next: Record<string, number> = {};
+      for (const id of formData.ids_habitaciones) {
+        next[id] = Math.max(0, Number(prev[id]) || 0);
+      }
+      return next;
+    });
+  }, [formData.ids_habitaciones]);
+
+  const diasEstimados = useMemo(() => {
+    const isoInicio = displayToIso(arrivalDisplay) || formData.fecha_inicio;
+    const isoFin = displayToIso(departureDisplay) || formData.fecha_fin;
+    if (!isoInicio || !isoFin) return 1;
+    return calcularDiasReserva(
+      isoInicio,
+      isoFin,
+      formData.modo_hora,
+      formData.hora_llegada
+    );
+  }, [
+    arrivalDisplay,
+    departureDisplay,
+    formData.fecha_inicio,
+    formData.fecha_fin,
+    formData.modo_hora,
+    formData.hora_llegada,
+  ]);
+
+  const totalAdelantoManual = useMemo(() => {
+    return formData.ids_habitaciones.reduce(
+      (acc, id) => acc + Math.max(0, Number(adelantosManuales[id]) || 0),
+      0
+    );
+  }, [formData.ids_habitaciones, adelantosManuales]);
 
   const actualizarFechaIngreso = (nuevoIso: string) => {
     setArrivalDisplay(isoToDisplay(nuevoIso));
@@ -320,35 +400,40 @@ export function FormularioReserva({
       return;
     }
 
-    const diffTime = fin.getTime() - inicio.getTime();
-    const diasNoches = Math.round(diffTime / (1000 * 60 * 60 * 24));
+    const dias = calcularDiasReserva(
+      isoInicio,
+      isoFin,
+      formData.modo_hora,
+      formData.hora_llegada
+    );
 
     const horaEfectiva =
       formData.modo_hora === "known" ? formData.hora_llegada : "14:00";
-    const [horaStr, minutoStr] = horaEfectiva.split(":");
-    const horaInt = parseInt(horaStr) || 14;
-    const minutoInt = parseInt(minutoStr) || 0;
-
-    const minutosTotalesLlegada = horaInt * 60 + minutoInt;
-    const minutosPermitidosInicio = 5 * 60;
-    const minutosPermitidosFin = 13 * 60;
-
-    let dias = diasNoches;
-    const esHoraCortesia =
-      minutosTotalesLlegada >= minutosPermitidosInicio &&
-      minutosTotalesLlegada < minutosPermitidosFin;
-
-    if (!esHoraCortesia && horaInt < 13) {
-      dias = diasNoches + 1;
-    }
-
     const horaFormateada =
       horaEfectiva.length === 5 ? `${horaEfectiva}:00` : horaEfectiva;
 
+    const adelantoTotal =
+      formData.tipo_pago === "sin_adelanto"
+        ? 0
+        : Math.max(0, Number(formData.monto_adelanto) || 0);
+    const totalHabitaciones = formData.ids_habitaciones.length;
+
+    if (
+      !esEdicion &&
+      totalHabitaciones > 1 &&
+      adelantoTotal > 0 &&
+      modoDistribucion === "manual"
+    ) {
+      if (Math.abs(totalAdelantoManual - adelantoTotal) > 0.01) {
+        alert(
+          `La suma distribuida (Bs ${totalAdelantoManual}) debe ser igual al adelanto total (Bs ${adelantoTotal}).`
+        );
+        return;
+      }
+    }
+
     setCargando(true);
     try {
-      const adelantoTotal =
-        formData.tipo_pago === "sin_adelanto" ? 0 : formData.monto_adelanto;
       const hoyLocalIso = new Date().toLocaleDateString("en-CA");
 
       // MODO EDICIÓN
@@ -393,7 +478,6 @@ export function FormularioReserva({
       }
 
       // MODO CREACIÓN
-      const totalHabitaciones = formData.ids_habitaciones.length;
       const montoBaseEntero = Math.floor(adelantoTotal / totalHabitaciones);
       let acumuladoAdelanto = 0;
 
@@ -404,11 +488,20 @@ export function FormularioReserva({
         );
         if (!habSeleccionada) continue;
 
-        let adelantoEstaHab = montoBaseEntero;
-        if (i === totalHabitaciones - 1) {
-          adelantoEstaHab = adelantoTotal - acumuladoAdelanto;
-        } else {
-          acumuladoAdelanto += montoBaseEntero;
+        let adelantoEstaHab = 0;
+        if (adelantoTotal > 0) {
+          if (totalHabitaciones === 1) {
+            adelantoEstaHab = adelantoTotal;
+          } else if (modoDistribucion === "manual") {
+            adelantoEstaHab = Math.max(0, Number(adelantosManuales[idHab]) || 0);
+          } else {
+            if (i === totalHabitaciones - 1) {
+              adelantoEstaHab = adelantoTotal - acumuladoAdelanto;
+            } else {
+              adelantoEstaHab = montoBaseEntero;
+              acumuladoAdelanto += montoBaseEntero;
+            }
+          }
         }
 
         const datosReservaIndividual = {
@@ -860,7 +953,7 @@ export function FormularioReserva({
               </select>
             </div>
 
-            {/* Adelanto · Bs  */}
+            {/* Adelanto · Bs */}
             <div className="space-y-1.5">
               <label
                 htmlFor="advance"
@@ -885,6 +978,142 @@ export function FormularioReserva({
                 className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 disabled:opacity-50"
               />
             </div>
+
+            {/* Distribución del adelanto entre múltiples habitaciones */}
+            {!esEdicion &&
+              formData.ids_habitaciones.length > 1 &&
+              formData.tipo_pago !== "sin_adelanto" &&
+              formData.monto_adelanto > 0 && (
+                <div className="sm:col-span-2 p-4 rounded-2xl border border-slate-200 bg-slate-50/80 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-slate-700">
+                      ¿Cómo distribuir el adelanto?
+                    </span>
+                    <div className="flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setModoDistribucion("igual")}
+                        className={`px-3 py-1 rounded-lg transition cursor-pointer ${
+                          modoDistribucion === "igual"
+                            ? "bg-violet-600 text-white"
+                            : "text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        Partes iguales
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModoDistribucion("manual")}
+                        className={`px-3 py-1 rounded-lg transition cursor-pointer ${
+                          modoDistribucion === "manual"
+                            ? "bg-violet-600 text-white"
+                            : "text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        Elegir por habitación
+                      </button>
+                    </div>
+                  </div>
+
+                  {modoDistribucion === "manual" && (
+                    <div className="space-y-2">
+                      {formData.ids_habitaciones.map((idHab) => {
+                        const hab = habitaciones.find(
+                          (h) => String(h.id) === String(idHab)
+                        );
+                        if (!hab) return null;
+                        const precioDia = Number(hab.precio_base || 0);
+                        const totalHab = precioDia * diasEstimados;
+                        const valorActual = Math.max(
+                          0,
+                          Number(adelantosManuales[idHab]) || 0
+                        );
+
+                        return (
+                          <div
+                            key={idHab}
+                            className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2"
+                          >
+                            <div className="text-xs">
+                              <strong className="font-black text-slate-800">
+                                Hab. #{hab.numero}
+                              </strong>
+                              <span className="text-slate-500 ml-2">
+                                Bs {precioDia}/día · Total {diasEstimados}d: Bs{" "}
+                                {totalHab}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAdelantosManuales((prev) => ({
+                                    ...prev,
+                                    [idHab]: precioDia,
+                                  }))
+                                }
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-violet-100 text-[10px] font-bold text-slate-600 hover:text-violet-700 cursor-pointer"
+                              >
+                                1 día
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAdelantosManuales((prev) => ({
+                                    ...prev,
+                                    [idHab]: totalHab,
+                                  }))
+                                }
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-violet-100 text-[10px] font-bold text-slate-600 hover:text-violet-700 cursor-pointer"
+                              >
+                                Total
+                              </button>
+                              <input
+                                type="number"
+                                min={0}
+                                step={1}
+                                value={valorActual}
+                                onChange={(e) => {
+                                  const val = Math.max(
+                                    0,
+                                    parseInt(e.target.value) || 0
+                                  );
+                                  setAdelantosManuales((prev) => ({
+                                    ...prev,
+                                    [idHab]: val,
+                                  }));
+                                }}
+                                className="w-24 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-right text-slate-800 outline-none focus:border-violet-500"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      <div
+                        className={`text-xs font-bold flex items-center justify-between px-1 ${
+                          totalAdelantoManual === formData.monto_adelanto
+                            ? "text-emerald-600"
+                            : "text-amber-600"
+                        }`}
+                      >
+                        <span>
+                          Asignado: Bs {totalAdelantoManual} / Bs{" "}
+                          {formData.monto_adelanto}
+                        </span>
+                        <span>
+                          {totalAdelantoManual === formData.monto_adelanto
+                            ? "Cuadrado"
+                            : totalAdelantoManual < formData.monto_adelanto
+                              ? `Faltan Bs ${formData.monto_adelanto - totalAdelantoManual}`
+                              : `Excede por Bs ${totalAdelantoManual - formData.monto_adelanto}`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
 
           {/* Pie de acciones del modal */}
