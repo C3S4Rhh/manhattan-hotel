@@ -85,28 +85,35 @@ export const habitacionesService = {
    * Finaliza el hospedaje activo y libera la habitación
    * @param id_habitacion UUID de la habitación a liberar
    */
-  async checkOut(id_habitacion: string) {
-    // 1. Marcar el hospedaje activo como finalizado
+ async checkOut(
+    id_habitacion: string,
+    estadoHabitacion: string = 'L',
+    estadoLimpieza?: string,
+  ) {
+    const ahora = new Date().toISOString()
+
     const { error: errorReg } = await supabase
       .from('hospedajes')
-      .update({ estado: 'finalizado' })
+      .update({ estado: 'finalizado', fecha_salida: ahora })
       .eq('id_habitacion', id_habitacion)
       .eq('estado', 'activo')
-    
+
     if (errorReg) {
-      console.error("Error al finalizar hospedaje:", errorReg.message)
+      console.error('Error al finalizar hospedaje:', errorReg.message)
       throw errorReg
     }
 
-    // 2. Cambiar el estado de la habitación a Libre ('L')
+    const payloadHab: Record<string, string> = { estado_actual: estadoHabitacion }
+    if (estadoLimpieza) payloadHab.estado_limpieza = estadoLimpieza
+
     const { error: errorHab } = await supabase
       .from('habitaciones')
-      .update({ estado_actual: 'L' })
+      .update(payloadHab)
       .eq('id', id_habitacion)
-    
+
     if (errorHab) {
-      console.error("Error al liberar habitación:", errorHab.message)
+      console.error('Error al actualizar habitación en checkOut:', errorHab.message)
       throw errorHab
     }
-  }
+  },
 }
