@@ -67,6 +67,10 @@ function diferenciaDiasIso(desdeIso: string, hastaIso: string): number {
   return Math.round((t2 - t1) / (1000 * 60 * 60 * 24));
 }
 
+function normalizarRef(v: unknown): string {
+  return String(v ?? "").trim();
+}
+
 export function HabitacionCard({
   hab,
   onSelect,
@@ -86,11 +90,12 @@ export function HabitacionCard({
 
   const hoyIso = fechaReferencia || new Date().toLocaleDateString("en-CA");
 
-  const habId = String(hab?.id ?? "");
-  const habNumero = String(hab?.numero ?? "");
+  const habId = normalizarRef(hab?.id);
+  const habNumero = normalizarRef(hab?.numero);
   const habReservaDirecta =
     hab?.reserva_proxima ?? hab?.reserva_activa ?? hab?.reserva ?? null;
-  const tieneReservasExternas = Array.isArray(reservasExternas);
+  const tieneReservasExternas =
+    Array.isArray(reservasExternas) && reservasExternas.length > 0;
 
   const estadoRecibido = hab?.estado_actual?.toLowerCase() || "l";
   const estadoNormalizado = hab?.estado_actual?.toUpperCase();
@@ -98,7 +103,7 @@ export function HabitacionCard({
   const hospedajeActivo = hab?.hospedaje_activo;
 
   const totalHuespedesDinamico = huespedes.filter(
-    (h) => h.habitacion_nro === String(hab?.numero),
+    (h) => normalizarRef(h.habitacion_nro) === habNumero,
   ).length;
 
   const totalClientes =
@@ -114,7 +119,6 @@ export function HabitacionCard({
     estadoRecibido === "ingreso" ||
     (estadoNormalizado === "O" && totalClientes > 0);
 
-  // Al finalizar estancia suele quedar sucia (estado_actual === "sucio" o limpieza === "sucio")
   const estaSuciaSinIngreso =
     !tieneHospedajeActivo &&
     (estadoRecibido === "sucio" || limpiezaRecibida === "sucio");
@@ -128,85 +132,41 @@ export function HabitacionCard({
       onReservaDetectada?.(res);
     };
 
-    const autoCancelarSiVencio = async (reservaObj: any) => {
-      if (!reservaObj?.id) return;
-      const estadoRes = String(reservaObj.estado || "").toLowerCase();
-      if (ESTADOS_RESERVA_CERRADOS.includes(estadoRes)) return;
-
-      const fechaInicioIso = String(reservaObj.fecha_inicio || "").slice(0, 10);
-      if (!fechaInicioIso || fechaInicioIso >= hoyIso) return;
-
-      await supabase
-        .from("reservas")
-        .update({ estado: "cancelada" })
-        .eq("id", reservaObj.id);
+    const mismaHabitacion = (r: any) => {
+      const rHabId = normalizarRef(r?.id_habitacion ?? r?.habitaciones?.id);
+      const rHabNum = normalizarRef(
+        r?.nro_habitacion ?? r?.habitaciones?.numero,
+      );
+      return (
+        (habId !== "" && rHabId !== "" && rHabId === habId) ||
+        (habNumero !== "" && rHabNum !== "" && rHabNum === habNumero)
+      );
     };
 
     const esReservaActivaOProxima = (r: any) => {
       if (!r || !r.fecha_inicio) return false;
       const estadoRes = String(r.estado || "").toLowerCase();
       if (ESTADOS_RESERVA_CERRADOS.includes(estadoRes)) return false;
+      if (!mismaHabitacion(r)) return false;
 
-      const mismaHab =
-        (habId !== "" && String(r.id_habitacion ?? "") === habId) ||
-        (habNumero !== "" &&
-          String(r.nro_habitacion ?? r.habitaciones?.numero ?? "") ===
-            habNumero);
-      if (!mismaHab) return false;
+      const inicioIso = String(r.fecha_inicio).slice(0, 10);
+      const finIso = String(r.fecha_fin || r.fecha_inicio).slice(0, 10);
 
-      const fechaInicioIso = String(r.fecha_inicio).slice(0, 10);
-      if (fechaInicioIso < hoyIso) return false;
+      // Cubre el día consultado (rango [inicio, fin) o mismo día) o próxima en 0..2 días
+      const cubreHoy =
+        finIso > inicioIso
+          ? inicioIso <= hoyIso && hoyIso < finIso
+          : inicioIso === hoyIso;
+      const diff = diferenciaDiasIso(hoyIso, inicioIso);
+      const esProxima = diff >= 0 && diff <= 2;
 
-      const diff = diferenciaDiasIso(hoyIso, fechaInicioIso);
-      return diff >= 0 && diff <= 2;
+      return cubreHoy || esProxima;
     };
 
-    const procesarLista = async (lista: any[]) => {
-      const mismaHabReservas = lista.filter((r) => {
-        if (!r || !r.fecha_inicio) return false;
-        const estadoRes = String(r.estado || "").toLowerCase();
-        if (ESTADOS_RESERVA_CERRADOS.includes(estadoRes)) return false;
-        return (
-          (habId !== "" && String(r.id_habitacion ?? "") === habId) ||
-          (habNumero !== "" &&
-            String(r.nro_habitacion ?? r.habitaciones?.numero ?? "") ===
-              habNumero)
-        );
-      });
-
-      // Cancelar automáticamente las reservas cuyo día ya pasó sin ingreso
-      for (const r of mismaHabReservas) {
-        const fechaInicioIso = String(r.fecha_inicio).slice(0, 10);
-        if (fechaInicioIso < hoyIso) {
-          await autoCancelarSiVencio(r);
-        }
-      }
-
-      if (estaSuciaSinIngreso) {
-        actualizarReserva(null);
-        return;
-      }
-
-      const encontrada = mismaHabReservas.find(esReservaActivaOProxima) || null;
+    const procesarLista = (lista: any[]) => {
+      const encontrada = lista.find(esReservaActivaOProxima) || null;
       actualizarReserva(encontrada);
     };
-
-    if (
-      habReservaDirecta &&
-      String(habReservaDirecta.fecha_inicio || "").slice(0, 10) < hoyIso
-    ) {
-      autoCancelarSiVencio(habReservaDirecta);
-    }
-
-    if (estaSuciaSinIngreso) {
-      actualizarReserva(null);
-      if (tieneReservasExternas && reservasExternas) {
-        procesarLista(reservasExternas);
-      }
-      return () => {
-        activo = false;
-      };
-    }
 
     if (habReservaDirecta && esReservaActivaOProxima(habReservaDirecta)) {
       actualizarReserva(habReservaDirecta);
@@ -222,7 +182,7 @@ export function HabitacionCard({
       };
     }
 
-    if (habId === "") {
+    if (habId === "" && habNumero === "") {
       actualizarReserva(null);
       return () => {
         activo = false;
@@ -230,19 +190,6 @@ export function HabitacionCard({
     }
 
     const cargarDesdeSupabase = async () => {
-      const { data: vencidas } = await supabase
-        .from("reservas")
-        .select("*")
-        .eq("id_habitacion", habId)
-        .not("estado", "in", `(${ESTADOS_RESERVA_CERRADOS.join(",")})`)
-        .lt("fecha_inicio", hoyIso);
-
-      if (vencidas && vencidas.length > 0) {
-        for (const v of vencidas) {
-          await autoCancelarSiVencio(v);
-        }
-      }
-
       const [y, m, d] = hoyIso.split("-").map(Number);
       const f = new Date(y, m - 1, d + 2);
       const limiteIso = `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(
@@ -250,19 +197,26 @@ export function HabitacionCard({
         "0",
       )}-${String(f.getDate()).padStart(2, "0")}`;
 
-      const { data, error } = await supabase
+      let query = supabase
         .from("reservas")
-        .select("*")
-        .eq("id_habitacion", habId)
+        .select("*, habitaciones(id, numero)")
         .not("estado", "in", `(${ESTADOS_RESERVA_CERRADOS.join(",")})`)
-        .gte("fecha_inicio", hoyIso)
         .lte("fecha_inicio", limiteIso)
         .order("fecha_inicio", { ascending: true })
-        .limit(5);
+        .limit(10);
+
+      if (habId !== "") {
+        query = query.eq("id_habitacion", habId);
+      }
+
+      const { data, error } = await query;
 
       if (!error && activo) {
-        const valida = (data || []).find(esReservaActivaOProxima) || null;
-        actualizarReserva(valida);
+        const filtradas = (data || []).filter((r) => {
+          const fin = String(r.fecha_fin || r.fecha_inicio || "").slice(0, 10);
+          return fin >= hoyIso && esReservaActivaOProxima(r);
+        });
+        actualizarReserva(filtradas[0] || null);
       }
     };
 
@@ -278,7 +232,6 @@ export function HabitacionCard({
     hoyIso,
     tieneReservasExternas,
     reservasExternas,
-    estaSuciaSinIngreso,
     onReservaDetectada,
   ]);
 
@@ -286,7 +239,12 @@ export function HabitacionCard({
     !tieneHospedajeActivo &&
     !estaSuciaSinIngreso &&
     Boolean(reservaProxima?.fecha_inicio) &&
-    String(reservaProxima.fecha_inicio).slice(0, 10) === hoyIso;
+    String(reservaProxima.fecha_inicio).slice(0, 10) <= hoyIso &&
+    hoyIso <=
+      String(reservaProxima.fecha_fin || reservaProxima.fecha_inicio).slice(
+        0,
+        10,
+      );
 
   const CONFIG_ESTADOS: Record<
     string,
