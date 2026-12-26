@@ -176,23 +176,23 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
     }
   }
 
-  const finalizarReservaAsociada = async () => {
+const finalizarReservaAsociada = async () => {
     const reservaId =
       registro?.id_reserva ||
       registro?.reserva_id ||
       hab?.hospedaje_activo?.id_reserva ||
       hab?.reserva_activa?.id ||
-      hab?.reserva_proxima?.id ||
-      null
+      null;
 
     if (reservaId) {
       const { error } = await supabase
         .from('reservas')
         .update({ estado: 'finalizada' })
-        .eq('id', reservaId)
+        .eq('id', reservaId);
       if (error) {
-        console.error('Error al marcar reserva como finalizada:', error)
+        console.error('Error al marcar reserva como finalizada:', error);
       }
+      return;
     }
 
     if (hab?.id) {
@@ -200,26 +200,20 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
         .from('reservas')
         .select('id, estado')
         .eq('id_habitacion', hab.id)
-        .in('estado', [
-          'confirmada',
-          'pendiente',
-          'alojada',
-          'ocupada',
-          'checkin_realizado',
-        ])
+        .in('estado', ['alojada', 'ocupada', 'checkin_realizado']);
 
-      const ids = (reservasHab || []).map((r) => r.id)
+      const ids = (reservasHab || []).map((r) => r.id);
       if (ids.length > 0) {
         const { error } = await supabase
           .from('reservas')
           .update({ estado: 'finalizada' })
-          .in('id', ids)
+          .in('id', ids);
         if (error) {
-          console.error('Error al cerrar reservas de la habitación:', error)
+          console.error('Error al cerrar reservas de la habitación:', error);
         }
       }
     }
-  }
+  };
 
   const realizarSalidaTotal = async (efectivo: number, qr: number) => {
     const pagoIngresado = Number(efectivo || 0) + Number(qr || 0)
