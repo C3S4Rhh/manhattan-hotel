@@ -169,13 +169,12 @@ export function CheckOutModal({
     usuarioActual,
   ]);
 
-  const cerrarReservaAlFinalizar = async () => {
+const cerrarReservaAlFinalizar = async () => {
     const reservaId =
       registro?.id_reserva ||
       registro?.reserva_id ||
       hab?.hospedaje_activo?.id_reserva ||
       hab?.reserva_activa?.id ||
-      hab?.reserva_proxima?.id ||
       null;
 
     if (reservaId) {
@@ -183,20 +182,17 @@ export function CheckOutModal({
         .from("reservas")
         .update({ estado: "finalizada" })
         .eq("id", reservaId);
+      return;
     }
 
+    // Respaldo seguro: solo cerrar reservas que ya entraron a la habitación,
+    // sin tocar reservas futuras "confirmada" o "pendiente".
     if (hab?.id) {
       const { data: reservasVinculadas } = await supabase
         .from("reservas")
         .select("id, estado")
         .eq("id_habitacion", hab.id)
-        .in("estado", [
-          "alojada",
-          "ocupada",
-          "checkin_realizado",
-          "confirmada",
-          "pendiente",
-        ]);
+        .in("estado", ["alojada", "ocupada", "checkin_realizado"]);
 
       const ids = (reservasVinculadas || []).map((r) => r.id);
       if (ids.length > 0) {
