@@ -12,7 +12,6 @@ const ESTADOS_VALIDOS_RESERVA = [
   "checkin_realizado",
   "confirmada",
   "pendiente",
-  "finalizada",
 ];
 
 export interface ObtenerPagosEstanciaParams {
@@ -26,6 +25,16 @@ export interface ObtenerPagosEstanciaParams {
   displayResponsable: string;
 }
 
+function sumarDiasClave(fechaIso: string, dias: number): string {
+  if (!fechaIso) return "";
+  const [y, m, d] = fechaIso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return fechaIso;
+  const dt = new Date(y, m - 1, d + dias);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
+    dt.getDate(),
+  ).padStart(2, "0")}`;
+}
+
 export async function obtenerPagosYReservaEstancia({
   hospedaje,
   hab,
@@ -36,15 +45,20 @@ export async function obtenerPagosYReservaEstancia({
   nombresPermitidosNorm,
   displayResponsable,
 }: ObtenerPagosEstanciaParams) {
+  const fechaIngresoClave = obtenerFechaClave(hospedaje?.fecha_ingreso);
+  const reservaIdExplicito =
+    hospedaje?.id_reserva ||
+    hospedaje?.reserva_id ||
+    hab?.reserva_activa?.id ||
+    null;
+
   const filtrosReservas: string[] = [];
+  if (reservaIdExplicito) {
+    filtrosReservas.push(`id.eq.${reservaIdExplicito}`);
+  }
   if (idsHabitaciones.length > 0) {
     filtrosReservas.push(
       ...idsHabitaciones.map((idH) => `id_habitacion.eq.${idH}`),
-    );
-  }
-  if (hospedaje?.nombre_huesped?.trim()) {
-    filtrosReservas.push(
-      `huesped_nombre.ilike.%${hospedaje.nombre_huesped.trim()}%`,
     );
   }
 
@@ -76,29 +90,41 @@ export async function obtenerPagosYReservaEstancia({
 
   const { data: reservasCandidatas } = await reservasQuery;
 
-  const fechaIngresoClave = obtenerFechaClave(hospedaje?.fecha_ingreso);
-
   const reservasCoincidentes = (reservasCandidatas || []).filter((r: any) => {
-    const estadoOk = ESTADOS_VALIDOS_RESERVA.includes(
-      String(r.estado || "").toLowerCase(),
-    );
+    const esExplicita =
+      reservaIdExplicito && String(r.id) === String(reservaIdExplicito);
+    const estadoOk =
+      esExplicita ||
+      ESTADOS_VALIDOS_RESERVA.includes(String(r.estado || "").toLowerCase());
     if (!estadoOk) return false;
+
+    if (esExplicita) return true;
+
+    const inicioRes = obtenerFechaClave(r.fecha_inicio);
+    const finRes = obtenerFechaClave(r.fecha_fin || r.fecha_inicio);
+    const cubreIngreso =
+      Boolean(fechaIngresoClave && inicioRes) &&
+      sumarDiasClave(inicioRes, -1) <= fechaIngresoClave &&
+      fechaIngresoClave <= sumarDiasClave(finRes, 1);
+
+    if (!cubreIngreso) return false;
 
     const rNombre = normalizarTexto(r.huesped_nombre);
     const coincideNombre = Array.from(nombresPermitidosNorm).some(
       (nom) =>
         nom && rNombre && (rNombre.includes(nom) || nom.includes(rNombre)),
     );
-    const enRangoFecha =
-      fechaIngresoClave &&
-      obtenerFechaClave(r.fecha_inicio) <= fechaIngresoClave &&
-      obtenerFechaClave(r.fecha_fin) >= fechaIngresoClave;
     const mismaHab = idsHabitaciones.includes(String(r.id_habitacion || ""));
 
-    return coincideNombre || enRangoFecha || mismaHab;
+    return coincideNombre || mismaHab;
   });
 
   const reservaMatch =
+    (reservaIdExplicito
+      ? reservasCoincidentes.find(
+          (r: any) => String(r.id) === String(reservaIdExplicito),
+        )
+      : null) ||
     reservasCoincidentes.find((r: any) => {
       const rNombre = normalizarTexto(r.huesped_nombre);
       return Array.from(nombresPermitidosNorm).some(
@@ -109,24 +135,19 @@ export async function obtenerPagosYReservaEstancia({
     reservasCoincidentes[0] ||
     null;
 
-  const idsReservasVinculadas = Array.from(
-    new Set(
-      [reservaMatch?.id, ...reservasCoincidentes.map((r: any) => r.id)].filter(
-        Boolean,
-      ),
-    ),
-  );
+  const idsReservasVinculadas = reservaMatch?.id
+    ? [String(reservaMatch.id)]
+    : [];
 
-  const filtrosMov: string[] = [
-    `id_hospedaje.eq.${hospedaje.id}`,
-    ...idsHabitaciones.map((idH) => `id_habitacion.eq.${idH}`),
-    ...numerosHabitaciones.map((nro) => `nro_habitacion.eq.${nro}`),
-    ...idsReservasVinculadas.map((idR) => `id_reserva.eq.${idR}`),
-  ];
-
-  if (hospedaje?.nombre_huesped?.trim()) {
+  const filtrosMov: string[] = [`id_hospedaje.eq.${hospedaje.id}`];
+  if (idsHabitaciones.length > 0) {
     filtrosMov.push(
-      `huesped_referencia.ilike.%${hospedaje.nombre_huesped.trim()}%`,
+      ...idsHabitaciones.map((idH) => `id_habitacion.eq.${idH}`),
+    );
+  }
+  if (idsReservasVinculadas.length > 0) {
+    filtrosMov.push(
+      ...idsReservasVinculadas.map((idR) => `id_reserva.eq.${idR}`),
     );
   }
 
@@ -175,6 +196,15 @@ export async function obtenerPagosYReservaEstancia({
     ? new Date(hospedaje.fecha_salida).getTime() + 12 * 60 * 60 * 1000
     : Number.POSITIVE_INFINITY;
 
+  const esDentroDeEstancia = (fechaStr?: string | null) => {
+    if (!fechaStr) return false;
+    const ms = new Date(fechaStr).getTime();
+    if (Number.isNaN(ms)) return false;
+    if (inicioEstanciaMs && ms < inicioEstanciaMs) return false;
+    if (ms > finEstanciaMs) return false;
+    return true;
+  };
+
   const adelantoReserva = reservaMatch
     ? Number(reservaMatch.monto_adelanto || 0)
     : null;
@@ -193,10 +223,8 @@ export async function obtenerPagosYReservaEstancia({
       tieneIdReserva &&
       idsReservasVinculadas.includes(String(m.id_reserva));
 
-    if (
-      (tieneIdHospedaje && !ligadoDirectoHospedaje) ||
-      (tieneIdReserva && !ligadoDirectoReserva)
-    ) {
+    if (tieneIdHospedaje && !ligadoDirectoHospedaje) return;
+    if (tieneIdReserva && !ligadoDirectoReserva && !ligadoDirectoHospedaje) {
       return;
     }
 
@@ -207,9 +235,21 @@ export async function obtenerPagosYReservaEstancia({
         .toLowerCase()
         .includes("reserva");
 
-    if (!ligadoDirectoHospedaje && !ligadoDirectoReserva) {
-      const fechaMovMs = m.fecha ? new Date(m.fecha).getTime() : 0;
+    if (ligadoDirectoHospedaje) {
+      if (!esDentroDeEstancia(m.fecha)) return;
+    } else if (ligadoDirectoReserva) {
+      const fechaMovClave = obtenerFechaClave(m.fecha);
+      const inicioRes = obtenerFechaClave(reservaMatch?.fecha_inicio);
+      const finRes = obtenerFechaClave(
+        reservaMatch?.fecha_fin || reservaMatch?.fecha_inicio,
+      );
+      const cercaDeReserva =
+        Boolean(fechaMovClave && inicioRes) &&
+        sumarDiasClave(inicioRes, -7) <= fechaMovClave &&
+        fechaMovClave <= sumarDiasClave(finRes || inicioRes, 2);
 
+      if (!cercaDeReserva && !esDentroDeEstancia(m.fecha)) return;
+    } else {
       const enHabVinculada =
         (m.id_habitacion &&
           idsHabitaciones.includes(String(m.id_habitacion))) ||
@@ -217,19 +257,12 @@ export async function obtenerPagosYReservaEstancia({
           numerosHabitaciones.includes(String(m.nro_habitacion)));
 
       const refNorm = normalizarTexto(m.huesped_referencia);
-      const obsNorm = normalizarTexto(m.observaciones);
       const coincideNombre = Array.from(nombresPermitidosNorm).some(
-        (nom) =>
-          (refNorm && (refNorm.includes(nom) || nom.includes(refNorm))) ||
-          (obsNorm && obsNorm.includes(nom)),
+        (nom) => refNorm && (refNorm.includes(nom) || nom.includes(refNorm)),
       );
 
-      if (!coincideNombre) return;
-      if (!enHabVinculada && !coincideNombre) return;
-
-      if (!esMovimientoReserva) {
-        if (inicioEstanciaMs && fechaMovMs < inicioEstanciaMs) return;
-        if (fechaMovMs > finEstanciaMs) return;
+      if (!enHabVinculada || !coincideNombre || !esDentroDeEstancia(m.fecha)) {
+        return;
       }
     }
 
@@ -274,9 +307,7 @@ export async function obtenerPagosYReservaEstancia({
           idUsuario: m.id_usuario,
         });
 
-    if (vistosFirma.has(firma)) {
-      return;
-    }
+    if (vistosFirma.has(firma)) return;
     vistosFirma.add(firma);
 
     if (esMovimientoReserva || ligadoDirectoReserva) {
@@ -319,7 +350,7 @@ export async function obtenerPagosYReservaEstancia({
     const fechaReservaClave =
       obtenerFechaClave(reservaMatch.fecha_inicio) ||
       obtenerFechaClave(reservaMatch.created_at) ||
-      obtenerFechaClave(hospedaje?.fecha_ingreso);
+      fechaIngresoClave;
 
     const firmaReserva = construirFirmaMovimiento({
       fechaClave: fechaReservaClave || "reserva",
