@@ -285,7 +285,7 @@ const finalizarReservaAsociada = async () => {
       await finalizarReservaAsociada()
 
       // 2. Ejecutar checkOut del servicio y dejar la habitación en 'sucio'
-      await habitacionesService.checkOut(hab.id)
+      await habitacionesService.checkOut(hab.id, 'sucio', 'sucio')
 
       await supabase
         .from('habitaciones')
