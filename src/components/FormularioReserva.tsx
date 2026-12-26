@@ -1,92 +1,23 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
-import { registrarReservaConAdelanto } from "@/services/reservaService";
-import { supabase } from "@/lib/supabase";
+import { useState, useEffect, useCallback } from "react";
+import {
+  isoToDisplay,
+  displayToIso,
+  formatMaskedDate,
+  sumarDiasIso,
+  calcularDiasReserva,
+} from "@/utils/fechasReserva";
+import { useReservaFormData } from "@/hook/useReservaFormData";
+import { guardarReservaFormulario } from "@/services/guardarReservaFormulario";
+import { CamposFechasYHabitaciones } from "./reservas/CamposFechasYHabitaciones";
+import { DistribucionAdelantoBox } from "./reservas/DistribucionAdelantoBox";
 
 interface FormularioReservaProps {
   onBack: () => void;
   onCreated?: () => void;
   fechaInicial?: string;
   reservaEditar?: any | null;
-}
-
-function isoToDisplay(iso: string): string {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
-  const [y, m, d] = iso.split("-");
-  return `${d}/${m}/${y}`;
-}
-
-function displayToIso(display: string): string | null {
-  const match = display.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!match) return null;
-  const [, d, m, y] = match;
-  const day = Number(d);
-  const month = Number(m);
-  const year = Number(y);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  const fecha = new Date(year, month - 1, day);
-  if (
-    fecha.getFullYear() !== year ||
-    fecha.getMonth() !== month - 1 ||
-    fecha.getDate() !== day
-  ) {
-    return null;
-  }
-  return `${y}-${m}-${d}`;
-}
-
-function formatMaskedDate(raw: string): string {
-  const digits = raw.replace(/\D/g, "").slice(0, 8);
-  if (digits.length <= 2) return digits;
-  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
-}
-
-function sumarDiasIso(iso: string, dias: number): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  if (!y || !m || !d) return iso;
-  const fecha = new Date(y, m - 1, d + dias);
-  const yyyy = fecha.getFullYear();
-  const mm = String(fecha.getMonth() + 1).padStart(2, "0");
-  const dd = String(fecha.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-function calcularDiasReserva(
-  isoInicio: string,
-  isoFin: string,
-  modoHora: "unknown" | "known",
-  horaLlegada: string
-): number {
-  const [ai, mi, di] = isoInicio.split("-").map(Number);
-  const [af, mf, df] = isoFin.split("-").map(Number);
-  const inicio = new Date(ai, mi - 1, di);
-  const fin = new Date(af, mf - 1, df);
-  if (inicio >= fin) return 1;
-
-  const diffTime = fin.getTime() - inicio.getTime();
-  const diasNoches = Math.round(diffTime / (1000 * 60 * 60 * 24));
-
-  const horaEfectiva = modoHora === "known" ? horaLlegada : "14:00";
-  const [horaStr, minutoStr] = horaEfectiva.split(":");
-  const horaInt = parseInt(horaStr) || 14;
-  const minutoInt = parseInt(minutoStr) || 0;
-
-  const minutosTotalesLlegada = horaInt * 60 + minutoInt;
-  const minutosPermitidosInicio = 5 * 60;
-  const minutosPermitidosFin = 13 * 60;
-
-  let dias = diasNoches;
-  const esHoraCortesia =
-    minutosTotalesLlegada >= minutosPermitidosInicio &&
-    minutosTotalesLlegada < minutosPermitidosFin;
-
-  if (!esHoraCortesia && horaInt < 13) {
-    dias = diasNoches + 1;
-  }
-
-  return Math.max(1, dias);
 }
 
 export function FormularioReserva({
@@ -96,28 +27,15 @@ export function FormularioReserva({
   reservaEditar = null,
 }: FormularioReservaProps) {
   const esEdicion = Boolean(reservaEditar?.id);
-
-  const [habitaciones, setHabitaciones] = useState<any[]>([]);
-  const [todasLasReservas, setTodasLasReservas] = useState<any[]>([]);
-  const [hospedajesActivos, setHospedajesActivos] = useState<any[]>([]);
-  const [usuarioActual, setUsuarioActual] = useState<string>("Administrador");
   const [cargando, setCargando] = useState(false);
-
   const [modoDistribucion, setModoDistribucion] = useState<"igual" | "manual">(
     "igual"
   );
-  const [adelantosManuales, setAdelantosManuales] = useState<
-    Record<string, number>
-  >({});
-
-  const arrivalPickerRef = useRef<HTMLInputElement>(null);
-  const departurePickerRef = useRef<HTMLInputElement>(null);
 
   const inicioInicial =
     reservaEditar?.fecha_inicio?.slice(0, 10) ||
     fechaInicial ||
     new Date().toISOString().split("T")[0];
-
   const finInicial =
     reservaEditar?.fecha_fin?.slice(0, 10) || sumarDiasIso(inicioInicial, 1);
 
@@ -145,151 +63,79 @@ export function FormularioReserva({
     ) as "efectivo" | "qr" | "sin_adelanto",
   });
 
-  const [arrivalDisplay, setArrivalDisplay] = useState<string>(
-    isoToDisplay(inicioInicial)
-  );
-  const [departureDisplay, setDepartureDisplay] = useState<string>(
+  const [arrivalDisplay, setArrivalDisplay] = useState(isoToDisplay(inicioInicial));
+  const [departureDisplay, setDepartureDisplay] = useState(
     isoToDisplay(finInicial)
   );
 
-  const cargarDatos = async () => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
+  const setIdsHabitaciones = useCallback(
+    (updater: (prev: string[]) => string[]) => {
+      setFormData((prev) => ({
+        ...prev,
+        ids_habitaciones: updater(prev.ids_habitaciones),
+      }));
+    },
+    []
+  );
 
-    if (session?.user) {
-      let nombreEncontrado = "Administrador";
-
-      if (session.user.user_metadata?.nombre) {
-        nombreEncontrado = session.user.user_metadata.nombre;
-      } else if (session.user.email) {
-        nombreEncontrado = session.user.email;
-      }
-
-      const { data: perfil } = await supabase
-        .from("usuarios")
-        .select("nombre")
-        .eq("id", session.user.id)
-        .single();
-
-      if (perfil?.nombre) {
-        nombreEncontrado = perfil.nombre;
-      }
-
-      setUsuarioActual(nombreEncontrado);
-    }
-
-    const { data: habs } = await supabase
-      .from("habitaciones")
-      .select("*")
-      .order("numero");
-    setHabitaciones(habs || []);
-
-    const { data: res } = await supabase
-      .from("reservas")
-      .select("*, habitaciones(id, numero)")
-      .neq("estado", "cancelada")
-      .neq("estado", "anulada");
-    setTodasLasReservas(res || []);
-
-    const { data: hosp } = await supabase
-      .from("hospedajes")
-      .select("*, habitaciones(id, numero)")
-      .eq("estado", "activo");
-    setHospedajesActivos(hosp || []);
-  };
-
-  useEffect(() => {
-    cargarDatos();
-  }, []);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !cargando) {
-        onBack();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onBack, cargando]);
-
-  // Mantiene adelantosManuales sincronizado cuando cambian las habitaciones seleccionadas
-  useEffect(() => {
-    setAdelantosManuales((prev) => {
-      const next: Record<string, number> = {};
-      for (const id of formData.ids_habitaciones) {
-        next[id] = Math.max(0, Number(prev[id]) || 0);
-      }
-      return next;
-    });
-  }, [formData.ids_habitaciones]);
-
-  const diasEstimados = useMemo(() => {
-    const isoInicio = displayToIso(arrivalDisplay) || formData.fecha_inicio;
-    const isoFin = displayToIso(departureDisplay) || formData.fecha_fin;
-    if (!isoInicio || !isoFin) return 1;
-    return calcularDiasReserva(
-      isoInicio,
-      isoFin,
-      formData.modo_hora,
-      formData.hora_llegada
-    );
-  }, [
+  const {
+    habitaciones,
+    usuarioActual,
+    rangoActivo,
+    getEstadoHabitacion,
+    diasEstimados,
+    adelantosManuales,
+    setAdelantosManuales,
+    totalAdelantoManual,
+  } = useReservaFormData({
     arrivalDisplay,
     departureDisplay,
-    formData.fecha_inicio,
-    formData.fecha_fin,
-    formData.modo_hora,
-    formData.hora_llegada,
-  ]);
+    fechaInicioFallback: formData.fecha_inicio,
+    fechaFinFallback: formData.fecha_fin,
+    modoHora: formData.modo_hora,
+    horaLlegada: formData.hora_llegada,
+    reservaEditarId: reservaEditar?.id,
+    idsHabitaciones: formData.ids_habitaciones,
+    setIdsHabitaciones,
+  });
 
-  const totalAdelantoManual = useMemo(() => {
-    return formData.ids_habitaciones.reduce(
-      (acc, id) => acc + Math.max(0, Number(adelantosManuales[id]) || 0),
-      0
-    );
-  }, [formData.ids_habitaciones, adelantosManuales]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !cargando) onBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onBack, cargando]);
 
   const actualizarFechaIngreso = (nuevoIso: string) => {
     setArrivalDisplay(isoToDisplay(nuevoIso));
     setFormData((prev) => {
-      let nuevaSalidaIso = prev.fecha_fin;
-      if (!nuevaSalidaIso || nuevaSalidaIso <= nuevoIso) {
-        nuevaSalidaIso = sumarDiasIso(nuevoIso, 1);
-        setDepartureDisplay(isoToDisplay(nuevaSalidaIso));
+      let salida = prev.fecha_fin;
+      if (!salida || salida <= nuevoIso) {
+        salida = sumarDiasIso(nuevoIso, 1);
+        setDepartureDisplay(isoToDisplay(salida));
       }
-      return {
-        ...prev,
-        fecha_inicio: nuevoIso,
-        fecha_fin: nuevaSalidaIso,
-      };
+      return { ...prev, fecha_inicio: nuevoIso, fecha_fin: salida };
     });
   };
 
   const actualizarFechaSalida = (nuevoIso: string) => {
     setDepartureDisplay(isoToDisplay(nuevoIso));
-    setFormData((prev) => ({
-      ...prev,
-      fecha_fin: nuevoIso,
-    }));
+    setFormData((prev) => ({ ...prev, fecha_fin: nuevoIso }));
   };
 
   const handleArrivalDisplayChange = (val: string) => {
     const masked = formatMaskedDate(val);
     setArrivalDisplay(masked);
     const iso = displayToIso(masked);
-    if (iso) {
-      actualizarFechaIngreso(iso);
-    }
+    if (iso) actualizarFechaIngreso(iso);
   };
 
   const handleDepartureDisplayChange = (val: string) => {
     const masked = formatMaskedDate(val);
     setDepartureDisplay(masked);
     const iso = displayToIso(masked);
-    if (iso) {
-      actualizarFechaSalida(iso);
-    }
+    if (iso) actualizarFechaSalida(iso);
   };
 
   const aplicarNochesRapidas = (noches: number) => {
@@ -304,100 +150,59 @@ export function FormularioReserva({
     setDepartureDisplay(isoToDisplay(salidaIso));
   };
 
-  const getEstadoHabitacion = (hab: any) => {
-    const fechaSeleccionada = new Date(formData.fecha_inicio + "T00:00:00");
-
-    if (hab.estado_actual === "admin" || hab.estado_actual === "alquiler") {
-      return {
-        label: hab.estado_actual.toUpperCase(),
-        disponible: false,
-      };
-    }
-
-    const hosp = hospedajesActivos.find((h) => h.id_habitacion === hab.id);
-    if (hosp) {
-      const ingreso = new Date(hosp.fecha_ingreso);
-      const salida = new Date(ingreso);
-      salida.setDate(ingreso.getDate() + (hosp.cantidad_dias || 1));
-      if (fechaSeleccionada >= ingreso && fechaSeleccionada < salida) {
-        return { label: "OCUPADO", disponible: false };
-      }
-    }
-
-    const reserva = todasLasReservas.find(
-      (r) =>
-        r.id !== reservaEditar?.id &&
-        r.id_habitacion === hab.id &&
-        fechaSeleccionada >= new Date(r.fecha_inicio + "T00:00:00") &&
-        fechaSeleccionada < new Date(r.fecha_fin + "T00:00:00")
-    );
-    if (reserva) {
-      return { label: "RESERVADO", disponible: false };
-    }
-
-    return { label: "LIBRE", disponible: true };
-  };
-
   const toggleSeleccionarHabitacion = (hab: any) => {
     const estado = getEstadoHabitacion(hab);
     if (!estado.disponible) {
       alert(
-        "Esta habitación no está disponible para reserva en la fecha elegida."
+        `Hab. #${hab.numero} no está disponible (${estado.label}) entre ${rangoActivo.inicio} y ${rangoActivo.fin}.`
       );
       return;
     }
-
-    setFormData((prev) => {
+    setIdsHabitaciones((prev) => {
       const idStr = String(hab.id);
-      const yaSeleccionada = prev.ids_habitaciones.includes(idStr);
-
-      if (esEdicion) {
-        return {
-          ...prev,
-          ids_habitaciones: yaSeleccionada ? [] : [idStr],
-        };
-      }
-
-      if (yaSeleccionada) {
-        return {
-          ...prev,
-          ids_habitaciones: prev.ids_habitaciones.filter((id) => id !== idStr),
-        };
-      }
-      return {
-        ...prev,
-        ids_habitaciones: [...prev.ids_habitaciones, idStr],
-      };
+      const ya = prev.includes(idStr);
+      if (esEdicion) return ya ? [] : [idStr];
+      return ya ? prev.filter((id) => id !== idStr) : [...prev, idStr];
     });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
     if (cargando) return;
 
-    const isoInicio = displayToIso(arrivalDisplay) || formData.fecha_inicio;
-    const isoFin = displayToIso(departureDisplay) || formData.fecha_fin;
+    const { inicio: isoInicio, fin: isoFin } = rangoActivo;
+    if (!isoInicio || !isoFin) return alert("Ingresa fechas válidas (dd/mm/aaaa).");
+    if (formData.ids_habitaciones.length === 0)
+      return alert("Selecciona al menos una habitación disponible.");
+    if (isoInicio >= isoFin)
+      return alert("La fecha de salida debe ser posterior a la de ingreso.");
 
-    if (!isoInicio || !isoFin) {
-      alert("Ingresa fechas válidas en formato dd/mm/aaaa.");
-      return;
+    for (const idHab of formData.ids_habitaciones) {
+      const hab = habitaciones.find((h) => String(h.id) === String(idHab));
+      if (!hab) continue;
+      const estado = getEstadoHabitacion(hab);
+      if (!estado.disponible) {
+        return alert(
+          `Hab. #${hab.numero} está ${estado.label} entre ${isoInicio} y ${isoFin}.`
+        );
+      }
     }
 
-    if (formData.ids_habitaciones.length === 0) {
-      alert("Por favor, selecciona al menos una habitación disponible.");
-      return;
-    }
+    const adelantoTotal =
+      formData.tipo_pago === "sin_adelanto"
+        ? 0
+        : Math.max(0, Number(formData.monto_adelanto) || 0);
 
-    const [anioInicio, mesInicio, diaInicio] = isoInicio.split("-").map(Number);
-    const [anioFin, mesFin, diaFin] = isoFin.split("-").map(Number);
-
-    const inicio = new Date(anioInicio, mesInicio - 1, diaInicio);
-    const fin = new Date(anioFin, mesFin - 1, diaFin);
-
-    if (inicio >= fin) {
-      alert("La fecha de salida debe ser posterior a la fecha de ingreso.");
-      return;
+    if (
+      !esEdicion &&
+      formData.ids_habitaciones.length > 1 &&
+      adelantoTotal > 0 &&
+      modoDistribucion === "manual" &&
+      Math.abs(totalAdelantoManual - adelantoTotal) > 0.01
+    ) {
+      return alert(
+        `La suma distribuida (Bs ${totalAdelantoManual}) debe ser igual al adelanto total (Bs ${adelantoTotal}).`
+      );
     }
 
     const dias = calcularDiasReserva(
@@ -406,144 +211,40 @@ export function FormularioReserva({
       formData.modo_hora,
       formData.hora_llegada
     );
-
     const horaEfectiva =
       formData.modo_hora === "known" ? formData.hora_llegada : "14:00";
     const horaFormateada =
       horaEfectiva.length === 5 ? `${horaEfectiva}:00` : horaEfectiva;
 
-    const adelantoTotal =
-      formData.tipo_pago === "sin_adelanto"
-        ? 0
-        : Math.max(0, Number(formData.monto_adelanto) || 0);
-    const totalHabitaciones = formData.ids_habitaciones.length;
-
-    if (
-      !esEdicion &&
-      totalHabitaciones > 1 &&
-      adelantoTotal > 0 &&
-      modoDistribucion === "manual"
-    ) {
-      if (Math.abs(totalAdelantoManual - adelantoTotal) > 0.01) {
-        alert(
-          `La suma distribuida (Bs ${totalAdelantoManual}) debe ser igual al adelanto total (Bs ${adelantoTotal}).`
-        );
-        return;
-      }
-    }
-
     setCargando(true);
     try {
-      const hoyLocalIso = new Date().toLocaleDateString("en-CA");
+      await guardarReservaFormulario({
+        esEdicion,
+        reservaEditarId: reservaEditar?.id,
+        isoInicio,
+        isoFin,
+        dias,
+        horaFormateada,
+        horaConfirmada: formData.modo_hora === "known",
+        adelantoTotal,
+        modoDistribucion,
+        adelantosManuales,
+        tipoPago: formData.tipo_pago,
+        usuarioActual,
+        habitaciones,
+        formData,
+      });
 
-      // MODO EDICIÓN
-      if (esEdicion && reservaEditar?.id) {
-        const idHab = formData.ids_habitaciones[0];
-        const habSeleccionada = habitaciones.find(
-          (h) => String(h.id) === String(idHab)
-        );
-        const precioBase = Number(habSeleccionada?.precio_base || 0);
-        const montoTotalActualizado = precioBase * dias;
-
-        const { error: updateError } = await supabase
-          .from("reservas")
-          .update({
-            huesped_nombre: formData.huesped_nombre,
-            huesped_telefono: formData.huesped_telefono,
-            fecha_inicio: isoInicio,
-            fecha_fin: isoFin,
-            hora_llegada: horaFormateada,
-            nro_personas: formData.nro_personas,
-            observaciones: formData.observaciones.trim() || null,
-            id_habitacion: idHab,
-            cantidad_dias: dias,
-            monto_adelanto: adelantoTotal,
-            monto_total: montoTotalActualizado,
-          })
-          .eq("id", reservaEditar.id);
-
-        if (updateError) throw updateError;
-
-        if (isoInicio <= hoyLocalIso && idHab) {
-          await supabase
-            .from("habitaciones")
-            .update({ estado_actual: "O" })
-            .eq("id", idHab);
-        }
-
-        alert("Reserva actualizada exitosamente.");
-        onCreated?.();
-        onBack();
-        return;
-      }
-
-      // MODO CREACIÓN
-      const montoBaseEntero = Math.floor(adelantoTotal / totalHabitaciones);
-      let acumuladoAdelanto = 0;
-
-      for (let i = 0; i < totalHabitaciones; i++) {
-        const idHab = formData.ids_habitaciones[i];
-        const habSeleccionada = habitaciones.find(
-          (h) => String(h.id) === String(idHab)
-        );
-        if (!habSeleccionada) continue;
-
-        let adelantoEstaHab = 0;
-        if (adelantoTotal > 0) {
-          if (totalHabitaciones === 1) {
-            adelantoEstaHab = adelantoTotal;
-          } else if (modoDistribucion === "manual") {
-            adelantoEstaHab = Math.max(0, Number(adelantosManuales[idHab]) || 0);
-          } else {
-            if (i === totalHabitaciones - 1) {
-              adelantoEstaHab = adelantoTotal - acumuladoAdelanto;
-            } else {
-              adelantoEstaHab = montoBaseEntero;
-              acumuladoAdelanto += montoBaseEntero;
-            }
-          }
-        }
-
-        const datosReservaIndividual = {
-          huesped_nombre: formData.huesped_nombre,
-          huesped_telefono: formData.huesped_telefono,
-          fecha_inicio: isoInicio,
-          fecha_fin: isoFin,
-          hora_llegada: horaFormateada,
-          hora_confirmada: formData.modo_hora === "known",
-          nro_personas: formData.nro_personas,
-          observaciones: formData.observaciones.trim() || null,
-          id_habitacion: idHab,
-          nro_habitacion: String(habSeleccionada.numero),
-          responsable: usuarioActual,
-          created_at: new Date().toISOString(),
-        };
-
-        await registrarReservaConAdelanto(
-          datosReservaIndividual,
-          adelantoEstaHab,
-          formData.tipo_pago,
-          habSeleccionada.precio_base,
-          dias
-        );
-
-        if (isoInicio <= hoyLocalIso) {
-          await supabase
-            .from("habitaciones")
-            .update({ estado_actual: "O" })
-            .eq("id", idHab);
-        }
-      }
-
-      alert("Reserva y movimientos de caja registrados exitosamente.");
+      alert(
+        esEdicion
+          ? "Reserva actualizada exitosamente."
+          : "Reserva y movimientos de caja registrados exitosamente."
+      );
       onCreated?.();
       onBack();
     } catch (error: any) {
       console.error("Error al guardar reserva:", error);
-      alert(
-        "Error al procesar la reserva: " +
-          (error.message || "Intenta nuevamente")
-      );
+      alert("Error al procesar la reserva: " + (error.message || "Intenta nuevamente"));
     } finally {
       setCargando(false);
     }
@@ -552,9 +253,7 @@ export function FormularioReserva({
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-      onClick={() => {
-        if (!cargando) onBack();
-      }}
+      onClick={() => !cargando && onBack()}
     >
       <div
         role="dialog"
@@ -563,7 +262,6 @@ export function FormularioReserva({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
       >
-        {/* Cabecera del modal */}
         <div className="px-6 py-5 border-b border-slate-100 flex items-start justify-between gap-4 bg-white">
           <div>
             <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
@@ -575,7 +273,6 @@ export function FormularioReserva({
                 : "Completa los datos para registrar la reserva"}
             </p>
           </div>
-
           <button
             type="button"
             onClick={onBack}
@@ -586,14 +283,12 @@ export function FormularioReserva({
           </button>
         </div>
 
-        {/* Cuerpo scrolleable con formulario */}
         <form
           id="booking-form"
           onSubmit={handleSubmit}
           className="p-6 overflow-y-auto space-y-5"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Nombre del huésped */}
             <div className="sm:col-span-2 space-y-1.5">
               <label
                 htmlFor="guest-name"
@@ -617,7 +312,6 @@ export function FormularioReserva({
               />
             </div>
 
-            {/* Teléfono */}
             <div className="sm:col-span-2 space-y-1.5">
               <label
                 htmlFor="guest-phone"
@@ -640,192 +334,22 @@ export function FormularioReserva({
               />
             </div>
 
-            {/* Fecha de ingreso · día/mes/año */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="arrival-display"
-                className="block text-xs font-black uppercase tracking-wider text-slate-700"
-              >
-                Fecha de ingreso · día/mes/año
-              </label>
-              <div className="relative flex items-center">
-                <input
-                  id="arrival-display"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  placeholder="dd/mm/aaaa"
-                  pattern="[0-9]{2}/[0-9]{2}/[0-9]{4}"
-                  title="Escribe día/mes/año, por ejemplo 26/10/2026"
-                  required
-                  value={arrivalDisplay}
-                  onChange={(e) => handleArrivalDisplayChange(e.target.value)}
-                  className="w-full pr-10 pl-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    arrivalPickerRef.current?.showPicker?.() ||
-                    arrivalPickerRef.current?.click()
-                  }
-                  aria-label="Elegir fecha de ingreso en calendario"
-                  className="absolute right-2.5 w-7 h-7 rounded-xl hover:bg-slate-200/70 text-slate-500 flex items-center justify-center text-sm cursor-pointer transition-colors"
-                >
-                  📅
-                </button>
-                <input
-                  ref={arrivalPickerRef}
-                  type="date"
-                  tabIndex={-1}
-                  value={formData.fecha_inicio}
-                  onChange={(e) => {
-                    if (e.target.value) actualizarFechaIngreso(e.target.value);
-                  }}
-                  className="sr-only"
-                />
-              </div>
-              <input
-                id="arrival"
-                name="arrival"
-                type="hidden"
-                value={formData.fecha_inicio}
-              />
-            </div>
+            <CamposFechasYHabitaciones
+              fechaInicio={formData.fecha_inicio}
+              fechaFin={formData.fecha_fin}
+              arrivalDisplay={arrivalDisplay}
+              departureDisplay={departureDisplay}
+              onArrivalDisplayChange={handleArrivalDisplayChange}
+              onDepartureDisplayChange={handleDepartureDisplayChange}
+              onActualizarIngreso={actualizarFechaIngreso}
+              onActualizarSalida={actualizarFechaSalida}
+              onAplicarNochesRapidas={aplicarNochesRapidas}
+              habitaciones={habitaciones}
+              idsSeleccionadas={formData.ids_habitaciones}
+              getEstadoHabitacion={getEstadoHabitacion}
+              onToggleHabitacion={toggleSeleccionarHabitacion}
+            />
 
-            {/* Fecha de salida · día/mes/año */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="departure-display"
-                className="block text-xs font-black uppercase tracking-wider text-slate-700"
-              >
-                Fecha de salida · día/mes/año
-              </label>
-              <div className="relative flex items-center">
-                <input
-                  id="departure-display"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  placeholder="dd/mm/aaaa"
-                  pattern="[0-9]{2}/[0-9]{2}/[0-9]{4}"
-                  title="Escribe día/mes/año, por ejemplo 27/10/2026"
-                  required
-                  value={departureDisplay}
-                  onChange={(e) => handleDepartureDisplayChange(e.target.value)}
-                  className="w-full pr-10 pl-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 text-sm text-slate-800 outline-none focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    departurePickerRef.current?.showPicker?.() ||
-                    departurePickerRef.current?.click()
-                  }
-                  aria-label="Elegir fecha de salida en calendario"
-                  className="absolute right-2.5 w-7 h-7 rounded-xl hover:bg-slate-200/70 text-slate-500 flex items-center justify-center text-sm cursor-pointer transition-colors"
-                >
-                  📅
-                </button>
-                <input
-                  ref={departurePickerRef}
-                  type="date"
-                  tabIndex={-1}
-                  min={formData.fecha_inicio}
-                  value={formData.fecha_fin}
-                  onChange={(e) => {
-                    if (e.target.value) actualizarFechaSalida(e.target.value);
-                  }}
-                  className="sr-only"
-                />
-              </div>
-              <input
-                id="departure"
-                name="departure"
-                type="hidden"
-                value={formData.fecha_fin}
-              />
-            </div>
-
-            {/* Atajos rápidos de estadía */}
-            <div className="sm:col-span-2 flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold text-slate-400">
-                Salida rápida:
-              </span>
-              {[
-                { label: "+1 noche", dias: 1 },
-                { label: "+2 noches", dias: 2 },
-                { label: "+3 noches", dias: 3 },
-                { label: "1 semana", dias: 7 },
-              ].map((preset) => (
-                <button
-                  key={preset.dias}
-                  type="button"
-                  onClick={() => aplicarNochesRapidas(preset.dias)}
-                  className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-violet-100 text-slate-600 hover:text-violet-700 text-[11px] font-bold transition-colors cursor-pointer"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Habitaciones disponibles */}
-            <div className="sm:col-span-2 space-y-2">
-              <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
-                Habitaciones disponibles ({formData.ids_habitaciones.length}{" "}
-                seleccionadas)
-              </label>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-52 overflow-y-auto p-3 rounded-2xl border border-slate-200 bg-slate-50/70">
-                {habitaciones.map((hab) => {
-                  const estado = getEstadoHabitacion(hab);
-                  const seleccionada = formData.ids_habitaciones.includes(
-                    String(hab.id)
-                  );
-
-                  return (
-                    <label
-                      key={hab.id}
-                      className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs transition-all cursor-pointer select-none ${
-                        !estado.disponible
-                          ? "opacity-55 bg-slate-100 border-slate-200 cursor-not-allowed"
-                          : seleccionada
-                            ? "bg-violet-50 border-violet-500 ring-2 ring-violet-500/20"
-                            : "bg-white border-slate-200 hover:border-slate-300"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        name="rooms"
-                        value={String(hab.numero)}
-                        checked={seleccionada}
-                        disabled={!estado.disponible}
-                        onChange={() => toggleSeleccionarHabitacion(hab)}
-                        className="mt-0.5 accent-violet-600 rounded"
-                      />
-                      <span className="leading-tight">
-                        <strong className="block font-black text-slate-800">
-                          #{hab.numero}
-                        </strong>
-                        <small className="block text-[10px] font-medium text-slate-500">
-                          {hab.tipo || "Habitación"} · Bs {hab.precio_base}
-                        </small>
-                        {!estado.disponible && (
-                          <span className="inline-block mt-1 text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
-                            {estado.label}
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-
-              <p className="text-xs text-slate-400">
-                Puedes dejar la habitación sin asignar y elegirla después.
-                Ninguna tarjeta se marcará en morado hasta asignarla.
-              </p>
-            </div>
-
-            {/* Hora de llegada */}
             <div className="space-y-1.5">
               <label
                 htmlFor="arrival-time-mode"
@@ -850,7 +374,6 @@ export function FormularioReserva({
               </select>
             </div>
 
-            {/* N.º de personas */}
             <div className="space-y-1.5">
               <label
                 htmlFor="reservation-people"
@@ -877,7 +400,6 @@ export function FormularioReserva({
               />
             </div>
 
-            {/* Hora confirmada */}
             {formData.modo_hora === "known" && (
               <div className="sm:col-span-2 space-y-1.5">
                 <label
@@ -899,7 +421,6 @@ export function FormularioReserva({
               </div>
             )}
 
-            {/* Observaciones */}
             <div className="sm:col-span-2 space-y-1.5">
               <label
                 htmlFor="reservation-notes"
@@ -921,7 +442,6 @@ export function FormularioReserva({
               />
             </div>
 
-            {/* Medio del adelanto */}
             <div className="space-y-1.5">
               <label
                 htmlFor="payment"
@@ -953,7 +473,6 @@ export function FormularioReserva({
               </select>
             </div>
 
-            {/* Adelanto · Bs */}
             <div className="space-y-1.5">
               <label
                 htmlFor="advance"
@@ -979,144 +498,24 @@ export function FormularioReserva({
               />
             </div>
 
-            {/* Distribución del adelanto entre múltiples habitaciones */}
             {!esEdicion &&
               formData.ids_habitaciones.length > 1 &&
               formData.tipo_pago !== "sin_adelanto" &&
               formData.monto_adelanto > 0 && (
-                <div className="sm:col-span-2 p-4 rounded-2xl border border-slate-200 bg-slate-50/80 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-black uppercase tracking-wider text-slate-700">
-                      ¿Cómo distribuir el adelanto?
-                    </span>
-                    <div className="flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-bold">
-                      <button
-                        type="button"
-                        onClick={() => setModoDistribucion("igual")}
-                        className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                          modoDistribucion === "igual"
-                            ? "bg-violet-600 text-white"
-                            : "text-slate-600 hover:bg-slate-100"
-                        }`}
-                      >
-                        Partes iguales
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setModoDistribucion("manual")}
-                        className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                          modoDistribucion === "manual"
-                            ? "bg-violet-600 text-white"
-                            : "text-slate-600 hover:bg-slate-100"
-                        }`}
-                      >
-                        Elegir por habitación
-                      </button>
-                    </div>
-                  </div>
-
-                  {modoDistribucion === "manual" && (
-                    <div className="space-y-2">
-                      {formData.ids_habitaciones.map((idHab) => {
-                        const hab = habitaciones.find(
-                          (h) => String(h.id) === String(idHab)
-                        );
-                        if (!hab) return null;
-                        const precioDia = Number(hab.precio_base || 0);
-                        const totalHab = precioDia * diasEstimados;
-                        const valorActual = Math.max(
-                          0,
-                          Number(adelantosManuales[idHab]) || 0
-                        );
-
-                        return (
-                          <div
-                            key={idHab}
-                            className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2"
-                          >
-                            <div className="text-xs">
-                              <strong className="font-black text-slate-800">
-                                Hab. #{hab.numero}
-                              </strong>
-                              <span className="text-slate-500 ml-2">
-                                Bs {precioDia}/día · Total {diasEstimados}d: Bs{" "}
-                                {totalHab}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setAdelantosManuales((prev) => ({
-                                    ...prev,
-                                    [idHab]: precioDia,
-                                  }))
-                                }
-                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-violet-100 text-[10px] font-bold text-slate-600 hover:text-violet-700 cursor-pointer"
-                              >
-                                1 día
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setAdelantosManuales((prev) => ({
-                                    ...prev,
-                                    [idHab]: totalHab,
-                                  }))
-                                }
-                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-violet-100 text-[10px] font-bold text-slate-600 hover:text-violet-700 cursor-pointer"
-                              >
-                                Total
-                              </button>
-                              <input
-                                type="number"
-                                min={0}
-                                step={1}
-                                value={valorActual}
-                                onChange={(e) => {
-                                  const val = Math.max(
-                                    0,
-                                    parseInt(e.target.value) || 0
-                                  );
-                                  setAdelantosManuales((prev) => ({
-                                    ...prev,
-                                    [idHab]: val,
-                                  }));
-                                }}
-                                className="w-24 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-right text-slate-800 outline-none focus:border-violet-500"
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      <div
-                        className={`text-xs font-bold flex items-center justify-between px-1 ${
-                          totalAdelantoManual === formData.monto_adelanto
-                            ? "text-emerald-600"
-                            : "text-amber-600"
-                        }`}
-                      >
-                        <span>
-                          Asignado: Bs {totalAdelantoManual} / Bs{" "}
-                          {formData.monto_adelanto}
-                        </span>
-                        <span>
-                          {totalAdelantoManual === formData.monto_adelanto
-                            ? "Cuadrado"
-                            : totalAdelantoManual < formData.monto_adelanto
-                              ? `Faltan Bs ${formData.monto_adelanto - totalAdelantoManual}`
-                              : `Excede por Bs ${totalAdelantoManual - formData.monto_adelanto}`}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <DistribucionAdelantoBox
+                  idsHabitaciones={formData.ids_habitaciones}
+                  habitaciones={habitaciones}
+                  diasEstimados={diasEstimados}
+                  montoAdelanto={formData.monto_adelanto}
+                  modoDistribucion={modoDistribucion}
+                  setModoDistribucion={setModoDistribucion}
+                  adelantosManuales={adelantosManuales}
+                  setAdelantosManuales={setAdelantosManuales}
+                  totalAdelantoManual={totalAdelantoManual}
+                />
               )}
           </div>
 
-          {/* Pie de acciones del modal */}
           <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
             <button
               type="button"
