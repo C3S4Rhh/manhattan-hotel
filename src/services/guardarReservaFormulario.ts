@@ -40,7 +40,6 @@ export async function guardarReservaFormulario({
   habitaciones,
   formData,
 }: GuardarReservaParams) {
-  const hoyLocalIso = new Date().toLocaleDateString("en-CA");
   const totalHabitaciones = formData.ids_habitaciones.length;
 
   if (esEdicion && reservaEditarId) {
@@ -69,13 +68,6 @@ export async function guardarReservaFormulario({
       .eq("id", reservaEditarId);
 
     if (updateError) throw updateError;
-
-    if (isoInicio <= hoyLocalIso && idHab) {
-      await supabase
-        .from("habitaciones")
-        .update({ estado_actual: "O" })
-        .eq("id", idHab);
-    }
     return;
   }
 
@@ -123,12 +115,5 @@ export async function guardarReservaFormulario({
       habSeleccionada.precio_base,
       dias
     );
-
-    if (isoInicio <= hoyLocalIso) {
-      await supabase
-        .from("habitaciones")
-        .update({ estado_actual: "O" })
-        .eq("id", idHab);
-    }
   }
 }
