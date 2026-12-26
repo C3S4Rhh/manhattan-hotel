@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabase";
 import { HabitacionCard } from "./HabitacionCard";
 import { DashboardHeader } from "./DashboardHeader";
 import { PanelHuespedesActivos } from "./PanelHuespedesActivos";
@@ -23,8 +24,30 @@ interface VistaHabitacionesProps {
   onReservasClick: () => void;
 }
 
+const ESTADOS_RESERVA_CERRADOS = new Set([
+  "cancelada",
+  "anulada",
+  "alojada",
+  "ocupada",
+  "checkin_realizado",
+  "finalizada",
+]);
+
+function sumarDiasIso(iso: string, dias: number): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  const dt = new Date(y, m - 1, d + dias);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
+    dt.getDate(),
+  ).padStart(2, "0")}`;
+}
+
+function norm(v: unknown): string {
+  return String(v ?? "").trim();
+}
+
 function esOcupadaHab(hab: any): boolean {
-  const raw = String(hab?.estado_actual ?? "L").trim().toLowerCase();
+  const raw = norm(hab?.estado_actual ?? "L").toLowerCase();
   return (
     raw === "o" ||
     raw === "ocupada" ||
@@ -36,8 +59,8 @@ function esOcupadaHab(hab: any): boolean {
 }
 
 function esSuciaHab(hab: any): boolean {
-  const limp = String(hab?.estado_limpieza ?? "").trim().toLowerCase();
-  const est = String(hab?.estado_actual ?? "").trim().toLowerCase();
+  const limp = norm(hab?.estado_limpieza ?? "").toLowerCase();
+  const est = norm(hab?.estado_actual ?? "").toLowerCase();
   return (
     est === "sucio" ||
     limp.includes("suci") ||
@@ -46,12 +69,92 @@ function esSuciaHab(hab: any): boolean {
   );
 }
 
+function extraerRefsHabitacionReserva(reserva: any): {
+  ids: Set<string>;
+  numeros: Set<string>;
+} {
+  const ids = new Set<string>();
+  const numeros = new Set<string>();
+
+  const candidatesId = [
+    reserva?.id_habitacion,
+    reserva?.habitacion_id,
+    reserva?.habitaciones?.id,
+  ];
+  for (const c of candidatesId) {
+    const v = norm(c);
+    if (v) ids.add(v);
+  }
+
+  const candidatesNum = [
+    reserva?.nro_habitacion,
+    reserva?.habitacion_numero,
+    reserva?.numero_habitacion,
+    reserva?.habitaciones?.numero,
+  ];
+  for (const c of candidatesNum) {
+    const v = norm(c);
+    if (v) numeros.add(v);
+  }
+
+  const arraysIds = [
+    reserva?.habitaciones_ids,
+    reserva?.habitacion_ids,
+    reserva?.ids_habitaciones,
+  ];
+  for (const arr of arraysIds) {
+    if (Array.isArray(arr)) {
+      for (const item of arr) {
+        const v = norm(item);
+        if (v) ids.add(v);
+      }
+    }
+  }
+
+  const arraysNums = [
+    reserva?.habitaciones_numeros,
+    reserva?.nro_habitaciones,
+    reserva?.numeros_habitacion,
+  ];
+  for (const arr of arraysNums) {
+    if (Array.isArray(arr)) {
+      for (const item of arr) {
+        const v = norm(item);
+        if (v) numeros.add(v);
+      }
+    }
+  }
+
+  return { ids, numeros };
+}
+
+function mismaHabitacionReserva(hab: any, reserva: any): boolean {
+  const habId = norm(hab?.id);
+  const habNum = norm(hab?.numero);
+  const refs = extraerRefsHabitacionReserva(reserva);
+
+  return (
+    (habId !== "" && refs.ids.has(habId)) ||
+    (habNum !== "" && refs.numeros.has(habNum))
+  );
+}
+
 function reservaAplicaEnFecha(reserva: any, fechaIso: string): boolean {
   if (!reserva || !fechaIso) return false;
-  const inicio = String(reserva.fecha_inicio || reserva.fecha || "").slice(0, 10);
+  const estado = norm(reserva.estado).toLowerCase();
+  if (ESTADOS_RESERVA_CERRADOS.has(estado)) return false;
+
+  const inicio = norm(reserva.fecha_inicio || reserva.fecha).slice(0, 10);
   if (!inicio) return false;
-  const fin = String(reserva.fecha_fin || inicio).slice(0, 10);
-  return fechaIso >= inicio && fechaIso <= fin;
+  const fin = norm(reserva.fecha_fin || inicio).slice(0, 10);
+
+  // Cubre el día consultado (rango [inicio, fin) o mismo día) o próxima en 0..2 días
+  const cubreFecha =
+    fin > inicio ? fechaIso >= inicio && fechaIso < fin : fechaIso === inicio;
+  const limiteProximo = sumarDiasIso(fechaIso, 2);
+  const esProxima = inicio >= fechaIso && inicio <= limiteProximo;
+
+  return cubreFecha || esProxima;
 }
 
 export function VistaHabitaciones({
@@ -70,38 +173,96 @@ export function VistaHabitaciones({
   onHistorialesClick,
   onRegistrosClick,
   onReservasClick,
-  
 }: VistaHabitacionesProps) {
   const [busquedaHab, setBusquedaHab] = useState("");
   const [filtroEstadoHab, setFiltroEstadoHab] = useState("todas");
   const [fechaDisponibilidad, setFechaDisponibilidad] = useState(
-    new Date().toLocaleDateString("en-CA")
+    new Date().toLocaleDateString("en-CA"),
   );
-  const [reservasPorHab, setReservasPorHab] = useState<Record<string, any>>({});
+  const [reservas, setReservas] = useState<any[]>([]);
+  const [reservasPorHab, setReservasPorHab] = useState<Record<string, any>>(
+    {},
+  );
 
-  const handleReservaDetectada = useCallback((habId: string, reserva: any | null) => {
-    if (!habId) return;
-    setReservasPorHab((prev) => {
-      const actual = prev[habId];
-      const nuevoId = reserva?.id ?? null;
-      const actualId = actual?.id ?? null;
-      const nuevoFecha = reserva?.fecha_inicio ?? null;
-      const actualFecha = actual?.fecha_inicio ?? null;
-      if (actualId === nuevoId && actualFecha === nuevoFecha) {
-        return prev;
+  useEffect(() => {
+    let activo = true;
+
+    const cargarReservas = async () => {
+      const limiteHasta = sumarDiasIso(fechaDisponibilidad, 2);
+
+      // Intento principal con join; si falla por FK/RLS, fallback a select("*")
+      let rows: any[] = [];
+      const resJoin = await supabase
+        .from("reservas")
+        .select("*, habitaciones(id, numero)")
+        .lte("fecha_inicio", limiteHasta)
+        .order("fecha_inicio", { ascending: true });
+
+      if (!resJoin.error && Array.isArray(resJoin.data)) {
+        rows = resJoin.data;
+      } else {
+        const resSimple = await supabase
+          .from("reservas")
+          .select("*")
+          .lte("fecha_inicio", limiteHasta)
+          .order("fecha_inicio", { ascending: true });
+
+        if (resSimple.error) {
+          console.error("Error cargando reservas para vista:", resSimple.error);
+          return;
+        }
+        rows = resSimple.data || [];
       }
-      return {
-        ...prev,
-        [habId]: reserva,
-      };
-    });
-  }, []);
+
+      if (!activo) return;
+
+      const filtradas = rows.filter((r) => {
+        const estado = norm(r?.estado).toLowerCase();
+        if (ESTADOS_RESERVA_CERRADOS.has(estado)) return false;
+        const fin = norm(r?.fecha_fin || r?.fecha_inicio || "").slice(0, 10);
+        return fin >= fechaDisponibilidad;
+      });
+
+      setReservas(filtradas);
+    };
+
+    cargarReservas();
+    return () => {
+      activo = false;
+    };
+  }, [fechaDisponibilidad]);
+
+  const handleReservaDetectada = useCallback(
+    (habId: string, reserva: any | null) => {
+      if (!habId) return;
+      setReservasPorHab((prev) => {
+        const actual = prev[habId];
+        const nuevoId = reserva?.id ?? null;
+        const actualId = actual?.id ?? null;
+        const nuevoFecha = reserva?.fecha_inicio ?? null;
+        const actualFecha = actual?.fecha_inicio ?? null;
+        if (actualId === nuevoId && actualFecha === nuevoFecha) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [habId]: reserva,
+        };
+      });
+    },
+    [],
+  );
+
+  const reservasExternasActivas = useMemo(
+    () => reservas.filter((r) => reservaAplicaEnFecha(r, fechaDisponibilidad)),
+    [reservas, fechaDisponibilidad],
+  );
 
   const libresCount = useMemo(
     () =>
       habitacionesFiltradas.filter((h) => !esOcupadaHab(h) && !esSuciaHab(h))
         .length,
-    [habitacionesFiltradas]
+    [habitacionesFiltradas],
   );
 
   const habitacionesMostradas = useMemo(() => {
@@ -110,13 +271,20 @@ export function VistaHabitaciones({
     return habitacionesFiltradas.filter((hab) => {
       const ocupada = esOcupadaHab(hab);
       const sucia = esSuciaHab(hab);
-      const estadoRaw = String(hab?.estado_actual ?? "").trim().toLowerCase();
+      const estadoRaw = norm(hab?.estado_actual).toLowerCase();
+
+      const reservaDesdeLista =
+        reservasExternasActivas.find((r) => mismaHabitacionReserva(hab, r)) ??
+        null;
       const reservaDirecta =
         hab?.reserva_proxima ?? hab?.reserva_activa ?? hab?.reserva ?? null;
-      const reservaDetectada = reservasPorHab[String(hab?.id ?? "")];
-      const reservaHab = reservaDetectada !== undefined ? reservaDetectada : reservaDirecta;
+      const reservaDetectada = reservasPorHab[norm(hab?.id)];
+      const reservaHab =
+        reservaDesdeLista ??
+        (reservaDetectada !== undefined ? reservaDetectada : reservaDirecta);
 
       const tieneReservaEnFecha =
+        Boolean(reservaDesdeLista) ||
         estadoRaw === "reserva" ||
         reservaAplicaEnFecha(reservaHab, fechaDisponibilidad);
 
@@ -125,10 +293,9 @@ export function VistaHabitaciones({
       if (filtroEstadoHab === "reservas" && !tieneReservaEnFecha) return false;
       if (filtroEstadoHab === "sucias" && !sucia) return false;
 
-      
       if (!q) return true;
-      const numStr = String(hab?.numero ?? "").toLowerCase();
-      const tipoStr = String(hab?.tipo ?? "").toLowerCase();
+      const numStr = norm(hab?.numero).toLowerCase();
+      const tipoStr = norm(hab?.tipo).toLowerCase();
       const estadoStr = ocupada
         ? "ocupada"
         : tieneReservaEnFecha
@@ -144,6 +311,7 @@ export function VistaHabitaciones({
     habitacionesFiltradas,
     busquedaHab,
     filtroEstadoHab,
+    reservasExternasActivas,
     reservasPorHab,
     fechaDisponibilidad,
   ]);
@@ -202,8 +370,9 @@ export function VistaHabitaciones({
             key={hab.id}
             hab={hab}
             fechaReferencia={fechaDisponibilidad}
+            reservasExternas={reservasExternasActivas}
             onReservaDetectada={(res) =>
-              handleReservaDetectada(String(hab?.id ?? ""), res)
+              handleReservaDetectada(norm(hab?.id), res)
             }
             onSelect={(h) => {
               if (!cajaAbierta) {
