@@ -12,6 +12,7 @@ export function useCheckOut(hab: any, onSuccess: () => void) {
   const [diasExtra, setDiasExtra] = useState(0)
   const [descuentoMonto, setDescuentoMonto] = useState(0)
 
+  
   useEffect(() => {
     const obtenerDatos = async () => {
       const { data: hospedaje } = await supabase
