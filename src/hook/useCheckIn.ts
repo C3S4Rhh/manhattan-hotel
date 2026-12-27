@@ -13,6 +13,11 @@ const calcularEdad = (fechaNacimiento: string): number => {
   return edad;
 };
 
+function obtenerFechaLocalIso(fecha = new Date()): string {
+  const offset = fecha.getTimezoneOffset() * 60000;
+  return new Date(fecha.getTime() - offset).toISOString().slice(0, 10);
+}
+
 export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
   const reservaOrigen =
     hab?.reserva_activa ?? hab?.reserva_proxima ?? hab?.prellenado_checkin ?? null;
@@ -63,7 +68,9 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
 
   const [precioFinal, setPrecioFinal] = useState<number>(precioInicialTotal);
   const [precioBaseUnitario, setPrecioBaseUnitario] = useState<number>(
-    diasIniciales > 0 ? precioInicialTotal / diasIniciales : Number(hab?.precio_base || 0)
+    diasIniciales > 0
+      ? precioInicialTotal / diasIniciales
+      : Number(hab?.precio_base || 0)
   );
 
   const [cargando, setCargando] = useState(false);
@@ -94,8 +101,14 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
     if (reservaAplicadaRef.current === clave) return;
     reservaAplicadaRef.current = clave;
 
-    const pax = Number(reservaOrigen.nro_personas) > 0 ? Number(reservaOrigen.nro_personas) : 1;
-    const dias = Number(reservaOrigen.cantidad_dias) > 0 ? Number(reservaOrigen.cantidad_dias) : 1;
+    const pax =
+      Number(reservaOrigen.nro_personas) > 0
+        ? Number(reservaOrigen.nro_personas)
+        : 1;
+    const dias =
+      Number(reservaOrigen.cantidad_dias) > 0
+        ? Number(reservaOrigen.cantidad_dias)
+        : 1;
     const total =
       Number(reservaOrigen.monto_total) > 0
         ? Number(reservaOrigen.monto_total)
@@ -104,7 +117,9 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
     setNumPersonas(pax);
     setDiasEstadia(dias);
     setPrecioFinal(total);
-    setPrecioBaseUnitario(dias > 0 ? total / dias : Number(hab?.precio_base || 0));
+    setPrecioBaseUnitario(
+      dias > 0 ? total / dias : Number(hab?.precio_base || 0)
+    );
 
     const nombreTitular =
       reservaOrigen.huesped_nombre || reservaOrigen.cliente || "";
@@ -231,36 +246,69 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
       reservaOrigen?.cliente ||
       "Huésped";
 
+    const idReservaOrigen =
+      reservaOrigen?.id ?? reservaOrigen?.reserva_id ?? null;
+
+    const fechaIngresoDia =
+      String(fechaIngreso || "").slice(0, 10) || obtenerFechaLocalIso();
+    const inicioReservaDia = String(reservaOrigen?.fecha_inicio || "").slice(
+      0,
+      10
+    );
+    const finReservaDia = String(
+      reservaOrigen?.fecha_fin || reservaOrigen?.fecha_inicio || ""
+    ).slice(0, 10);
+
+    const esReservaAplicableAlIngreso = Boolean(
+      idReservaOrigen &&
+        (hab?.prellenado_checkin?.reserva_id ||
+          hab?.reserva_activa?.id ||
+          (inicioReservaDia &&
+            inicioReservaDia <= fechaIngresoDia &&
+            (!finReservaDia || fechaIngresoDia <= finReservaDia)))
+    );
+
+    const idReservaVincular = esReservaAplicableAlIngreso
+      ? idReservaOrigen
+      : null;
+
+    const adelantoEfectivo = esReservaAplicableAlIngreso
+      ? adelantoPrevioReserva
+      : 0;
+
     const pagoEfectivoHoy = Number(pagoEfectivo || 0);
     const pagoQrHoy = Number(pagoQR || 0);
     const pagoAdicionalHoy = pagoEfectivoHoy + pagoQrHoy;
-    const adelantoAcumulado = adelantoPrevioReserva + pagoAdicionalHoy;
+    const adelantoAcumulado = adelantoEfectivo + pagoAdicionalHoy;
     const saldo = Math.max(0, Number(precioFinal || 0) - adelantoAcumulado);
 
     const efectivoTotalConsiderado =
-      pagoEfectivoHoy + (tipoPagoReserva === "efectivo" ? adelantoPrevioReserva : 0);
+      pagoEfectivoHoy +
+      (tipoPagoReserva === "efectivo" ? adelantoEfectivo : 0);
     const qrTotalConsiderado =
-      pagoQrHoy + (tipoPagoReserva === "qr" ? adelantoPrevioReserva : 0);
+      pagoQrHoy + (tipoPagoReserva === "qr" ? adelantoEfectivo : 0);
 
     const divisorDias = diasEstadia > 0 ? diasEstadia : 1;
     const precioUnitarioAcordado = Number(precioFinal) / divisorDias;
 
     try {
-      // 1. Registro en tabla 'hospedajes'
+      // 1. Registro en tabla 'hospedajes' con FK directa a 'reservas' cuando aplique
       const { data: hospedaje, error: errorIns } = await supabase
         .from("hospedajes")
         .insert([
           {
             id_habitacion: hab.id,
             id_usuario: usuario?.id,
+            id_reserva: idReservaVincular,
             nombre_huesped: nombreTitularFinal,
             nro_pax: numPersonas,
             cantidad_dias: diasEstadia,
             precio_acordado: Number(precioFinal),
             a_cuenta: adelantoAcumulado,
             saldo_total: saldo,
+            cuenta_pendiente: saldo > 0,
             estado: "activo",
-            fecha_ingreso: fechaIngreso,
+            fecha_ingreso: fechaIngreso || new Date().toISOString(),
             responsable: nombreResponsable,
             recepcionista: nombreResponsable,
             hora_ingreso: new Date().toLocaleTimeString("en-GB"),
@@ -283,14 +331,14 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
           pago_efectivo: efectivoTotalConsiderado,
           pago_qr: qrTotalConsiderado,
           saldo_pendiente: saldo,
-          fecha_ingreso: fechaIngreso,
+          fecha_ingreso: fechaIngreso || new Date().toISOString(),
           estado: "activo",
         },
       ]);
 
       if (errorCheckIn) throw errorCheckIn;
 
-      // 3. REGISTRO EN CAJA solo por el pago adicional cobrado al ingresar (el adelanto de la reserva ya entró en caja al reservar)
+      // 3. REGISTRO EN CAJA solo por el pago adicional cobrado al ingresar
       if (pagoAdicionalHoy > 0) {
         const { data: sesionAbierta } = await supabase
           .from("caja_sesiones")
@@ -305,19 +353,21 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
               id_sesion: sesionAbierta?.id || null,
               id_usuario: usuario?.id,
               id_habitacion: hab.id,
+              id_hospedaje: hospedaje.id,
+              id_reserva: idReservaVincular,
               nro_habitacion: String(hab.numero),
               tipo_movimiento: "ingreso",
               categoria: "hospedaje_extra",
               monto_total: Number(precioFinal),
               monto_efectivo: pagoEfectivoHoy,
               monto_qr: pagoQrHoy,
-              monto_a_cuenta: adelantoAcumulado,
+              monto_a_cuenta: pagoAdicionalHoy,
               monto_saldo: saldo,
               cantidad_dias: diasEstadia,
               huesped_referencia: nombreTitularFinal,
               observaciones: `Check-In Hab. #${hab?.numero} por ${diasEstadia} día(s) · Precio/día: Bs ${precioUnitarioAcordado.toFixed(2)}${
-                adelantoPrevioReserva > 0
-                  ? ` (Adelanto reserva: Bs ${adelantoPrevioReserva})`
+                adelantoEfectivo > 0
+                  ? ` (Adelanto reserva: Bs ${adelantoEfectivo})`
                   : ""
               }. Saldo pendiente: ${saldo} Bs.`,
               fecha: new Date().toISOString(),
@@ -331,7 +381,8 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
 
       // 4. Registro de Clientes y Detalle Relacional
       for (const h of huespedes) {
-        const nombreCliente = h.nombre || (h === huespedes[0] ? nombreTitularFinal : "");
+        const nombreCliente =
+          h.nombre || (h === huespedes[0] ? nombreTitularFinal : "");
         if (!nombreCliente || !h.documento) continue;
 
         const { data: cliente, error: errorCli } = await supabase
@@ -361,26 +412,24 @@ export function useCheckIn(hab: any, usuario: any, onSuccess: () => void) {
         });
       }
 
-      // 5. Actualizar estado de la reserva si venía de una reserva
-      const idReserva = reservaOrigen?.id ?? reservaOrigen?.reserva_id;
-      if (idReserva) {
+      // 5. Actualizar estado de la reserva solo si corresponde al ingreso actual
+      if (idReservaVincular) {
         const { error: errorReserva } = await supabase
           .from("reservas")
           .update({ estado: "alojada" })
-          .eq("id", idReserva);
+          .eq("id", idReservaVincular);
 
         if (errorReserva) {
           console.error("Error al actualizar reserva a alojada:", errorReserva);
         }
       }
 
-      // 6. Actualizar habitación (Estado Ocupada, Limpieza y PRECIO BASE ACTUALIZADO)
+      // 6. Actualizar habitación (Estado Ocupada y Limpieza, sin pisar precio_base)
       const { error: errorHabitacion } = await supabase
         .from("habitaciones")
         .update({
           estado_actual: "O",
           estado_limpieza: estadoLimpieza,
-          precio_base: precioUnitarioAcordado,
         })
         .eq("id", hab.id);
 
