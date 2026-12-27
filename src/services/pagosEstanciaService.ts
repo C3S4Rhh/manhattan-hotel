@@ -47,76 +47,86 @@ export async function obtenerPagosYReservaEstancia({
 }: ObtenerPagosEstanciaParams) {
   const fechaIngresoClave = obtenerFechaClave(hospedaje?.fecha_ingreso);
   const reservaIdExplicito =
-    hospedaje?.id_reserva ||
-    hospedaje?.reserva_id ||
-    hab?.reserva_activa?.id ||
-    null;
+    hospedaje?.id_reserva || hospedaje?.reserva_id || null;
 
-  const filtrosReservas: string[] = [];
+  let reservasCandidatas: any[] = [];
+
   if (reservaIdExplicito) {
-    filtrosReservas.push(`id.eq.${reservaIdExplicito}`);
+    const { data } = await supabase
+      .from("reservas")
+      .select(
+        `
+        id,
+        id_habitacion,
+        huesped_nombre,
+        huesped_telefono,
+        fecha_inicio,
+        fecha_fin,
+        hora_llegada,
+        estado,
+        monto_adelanto,
+        monto_total,
+        nombre_encargado,
+        usuario_id,
+        created_at
+      `,
+      )
+      .eq("id", reservaIdExplicito)
+      .maybeSingle();
+
+    if (data) reservasCandidatas = [data];
+  } else if (idsHabitaciones.length > 0) {
+    const { data } = await supabase
+      .from("reservas")
+      .select(
+        `
+        id,
+        id_habitacion,
+        huesped_nombre,
+        huesped_telefono,
+        fecha_inicio,
+        fecha_fin,
+        hora_llegada,
+        estado,
+        monto_adelanto,
+        monto_total,
+        nombre_encargado,
+        usuario_id,
+        created_at
+      `,
+      )
+      .in("id_habitacion", idsHabitaciones)
+      .in("estado", ESTADOS_VALIDOS_RESERVA)
+      .order("created_at", { ascending: false })
+      .limit(20);
+
+    reservasCandidatas = data || [];
   }
-  if (idsHabitaciones.length > 0) {
-    filtrosReservas.push(
-      ...idsHabitaciones.map((idH) => `id_habitacion.eq.${idH}`),
-    );
-  }
 
-  let reservasQuery = supabase
-    .from("reservas")
-    .select(
-      `
-      id,
-      id_habitacion,
-      huesped_nombre,
-      huesped_telefono,
-      fecha_inicio,
-      fecha_fin,
-      hora_llegada,
-      estado,
-      monto_adelanto,
-      monto_total,
-      nombre_encargado,
-      usuario_id,
-      created_at
-    `,
-    )
-    .order("created_at", { ascending: false })
-    .limit(30);
-
-  if (filtrosReservas.length > 0) {
-    reservasQuery = reservasQuery.or(filtrosReservas.join(","));
-  }
-
-  const { data: reservasCandidatas } = await reservasQuery;
-
-  const reservasCoincidentes = (reservasCandidatas || []).filter((r: any) => {
+  const reservasCoincidentes = reservasCandidatas.filter((r: any) => {
     const esExplicita =
       reservaIdExplicito && String(r.id) === String(reservaIdExplicito);
-    const estadoOk =
-      esExplicita ||
-      ESTADOS_VALIDOS_RESERVA.includes(String(r.estado || "").toLowerCase());
-    if (!estadoOk) return false;
-
     if (esExplicita) return true;
+
+    const estadoOk = ESTADOS_VALIDOS_RESERVA.includes(
+      String(r.estado || "").toLowerCase(),
+    );
+    if (!estadoOk) return false;
 
     const inicioRes = obtenerFechaClave(r.fecha_inicio);
     const finRes = obtenerFechaClave(r.fecha_fin || r.fecha_inicio);
     const cubreIngreso =
       Boolean(fechaIngresoClave && inicioRes) &&
-      sumarDiasClave(inicioRes, -1) <= fechaIngresoClave &&
-      fechaIngresoClave <= sumarDiasClave(finRes, 1);
+      inicioRes <= fechaIngresoClave &&
+      fechaIngresoClave <= (finRes || inicioRes);
 
     if (!cubreIngreso) return false;
 
     const rNombre = normalizarTexto(r.huesped_nombre);
-    const coincideNombre = Array.from(nombresPermitidosNorm).some(
+    return Array.from(nombresPermitidosNorm).some(
       (nom) =>
         nom && rNombre && (rNombre.includes(nom) || nom.includes(rNombre)),
     );
-    const mismaHab = idsHabitaciones.includes(String(r.id_habitacion || ""));
-
-    return coincideNombre || mismaHab;
   });
 
   const reservaMatch =
@@ -125,13 +135,6 @@ export async function obtenerPagosYReservaEstancia({
           (r: any) => String(r.id) === String(reservaIdExplicito),
         )
       : null) ||
-    reservasCoincidentes.find((r: any) => {
-      const rNombre = normalizarTexto(r.huesped_nombre);
-      return Array.from(nombresPermitidosNorm).some(
-        (nom) =>
-          nom && rNombre && (rNombre.includes(nom) || nom.includes(rNombre)),
-      );
-    }) ||
     reservasCoincidentes[0] ||
     null;
 
@@ -140,14 +143,14 @@ export async function obtenerPagosYReservaEstancia({
     : [];
 
   const filtrosMov: string[] = [`id_hospedaje.eq.${hospedaje.id}`];
-  if (idsHabitaciones.length > 0) {
-    filtrosMov.push(
-      ...idsHabitaciones.map((idH) => `id_habitacion.eq.${idH}`),
-    );
-  }
   if (idsReservasVinculadas.length > 0) {
     filtrosMov.push(
       ...idsReservasVinculadas.map((idR) => `id_reserva.eq.${idR}`),
+    );
+  }
+  if (idsHabitaciones.length > 0) {
+    filtrosMov.push(
+      ...idsHabitaciones.map((idH) => `id_habitacion.eq.${idH}`),
     );
   }
 
@@ -193,7 +196,7 @@ export async function obtenerPagosYReservaEstancia({
     ? new Date(hospedaje.fecha_ingreso).getTime() - 2 * 60 * 60 * 1000
     : 0;
   const finEstanciaMs = hospedaje?.fecha_salida
-    ? new Date(hospedaje.fecha_salida).getTime() + 12 * 60 * 60 * 1000
+    ? new Date(hospedaje.fecha_salida).getTime() + 2 * 60 * 60 * 1000
     : Number.POSITIVE_INFINITY;
 
   const esDentroDeEstancia = (fechaStr?: string | null) => {
@@ -223,14 +226,15 @@ export async function obtenerPagosYReservaEstancia({
       tieneIdReserva &&
       idsReservasVinculadas.includes(String(m.id_reserva));
 
+    // Aislamiento duro: si pertenece a otro hospedaje, fuera
     if (tieneIdHospedaje && !ligadoDirectoHospedaje) return;
+    // Si tiene reserva pero no es la vinculada a esta estancia (y no está amarrado al hospedaje), fuera
     if (tieneIdReserva && !ligadoDirectoReserva && !ligadoDirectoHospedaje) {
       return;
     }
 
     const esMovimientoReserva =
       ligadoDirectoReserva ||
-      Boolean(m.id_reserva) ||
       String(m.categoria || "")
         .toLowerCase()
         .includes("reserva");
@@ -250,6 +254,7 @@ export async function obtenerPagosYReservaEstancia({
 
       if (!cercaDeReserva && !esDentroDeEstancia(m.fecha)) return;
     } else {
+      // Fallback solo para registros antiguos sin id_hospedaje ni id_reserva
       const enHabVinculada =
         (m.id_habitacion &&
           idsHabitaciones.includes(String(m.id_habitacion))) ||
@@ -285,13 +290,6 @@ export async function obtenerPagosYReservaEstancia({
       !ligadoDirectoHospedaje
     ) {
       return;
-    }
-    if (
-      esMovimientoReserva &&
-      adelantoReserva === 0 &&
-      Number(m.monto_a_cuenta || 0) === 0
-    ) {
-      montoCobrado = 0;
     }
 
     if (montoCobrado <= 0) return;
