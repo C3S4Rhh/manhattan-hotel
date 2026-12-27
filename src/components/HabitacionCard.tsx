@@ -30,6 +30,8 @@ const ESTADOS_RESERVA_CERRADOS = [
   "finalizada",
 ];
 
+const ESTADOS_SIN_CHECKIN = new Set(["sucio", "alquiler", "admin"]);
+
 function isoToDisplay(iso?: string): string {
   if (!iso) return "—";
   const limpia = iso.slice(0, 10);
@@ -88,14 +90,14 @@ const CONFIG_ESTADOS: Record<
     border: "border-orange-500",
     bg: "bg-orange-50",
     text: "text-orange-600",
-    label: "Alquiler/Admin",
+    label: "Alquiler",
     shadow: "shadow-orange-100/50",
   },
   admin: {
     border: "border-orange-500",
     bg: "bg-orange-50",
     text: "text-orange-600",
-    label: "Alquiler/Admin",
+    label: "Admin",
     shadow: "shadow-orange-100/50",
   },
   o: {
@@ -153,9 +155,9 @@ export function HabitacionCard({
   const tieneReservasExternas =
     Array.isArray(reservasExternas) && reservasExternas.length > 0;
 
-  const estadoRecibido = hab?.estado_actual?.toLowerCase() || "l";
-  const estadoNormalizado = hab?.estado_actual?.toUpperCase();
-  const limpiezaRecibida = hab?.estado_limpieza?.toLowerCase() || "limpio";
+  const estadoRecibido = hab?.estado_actual?.trim().toLowerCase() || "l";
+  const estadoNormalizado = hab?.estado_actual?.trim().toUpperCase();
+  const limpiezaRecibida = hab?.estado_limpieza?.trim().toLowerCase() || "limpio";
   const hospedajeActivo = hab?.hospedaje_activo;
 
   const totalHuespedesDinamico = huespedes.filter(
@@ -175,21 +177,22 @@ export function HabitacionCard({
     estadoRecibido === "ingreso" ||
     (estadoNormalizado === "O" && totalClientes > 0);
 
-  const estaSuciaSinIngreso =
+  const esGestionSinCheckIn =
     !tieneHospedajeActivo &&
-    (estadoRecibido === "sucio" || limpiezaRecibida === "sucio");
+    (ESTADOS_SIN_CHECKIN.has(estadoRecibido) || limpiezaRecibida === "sucio");
 
   const estaOcupada =
-    estadoNormalizado === "O" ||
-    estadoRecibido === "ingreso" ||
-    tieneHospedajeActivo;
+    !esGestionSinCheckIn &&
+    (estadoNormalizado === "O" ||
+      estadoRecibido === "ingreso" ||
+      tieneHospedajeActivo);
 
   const cantidadDias = hospedajeActivo?.cantidad_dias || 1;
   const diasExtra = hospedajeActivo?.medios_dias_extra || 0;
   const fechaIngreso = hospedajeActivo?.fecha_ingreso;
 
   const horasRestantes = useTiempoSalida(
-    estadoNormalizado === "O" ? fechaIngreso : undefined,
+    estaOcupada && estadoNormalizado === "O" ? fechaIngreso : undefined,
     cantidadDias,
     diasExtra
   );
@@ -202,7 +205,10 @@ export function HabitacionCard({
   );
 
   const mostrarAlerta =
-    hab?.estado_actual === "O" && horasRestantes > 0 && horasRestantes <= 4;
+    estaOcupada &&
+    hab?.estado_actual === "O" &&
+    horasRestantes > 0 &&
+    horasRestantes <= 4;
 
   useEffect(() => {
     let activo = true;
@@ -311,7 +317,7 @@ export function HabitacionCard({
 
   const esDiaDeReserva =
     !tieneHospedajeActivo &&
-    !estaSuciaSinIngreso &&
+    !esGestionSinCheckIn &&
     Boolean(reservaProxima?.fecha_inicio) &&
     (() => {
       const inicioIso = String(reservaProxima.fecha_inicio).slice(0, 10);
@@ -323,11 +329,13 @@ export function HabitacionCard({
         : inicioIso === hoyIso;
     })();
 
-  const estadoEfectivoClave = estaSuciaSinIngreso
-    ? "sucio"
-    : tieneHospedajeActivo && estadoRecibido === "reserva"
-      ? "o"
-      : estadoRecibido;
+  const estadoEfectivoClave = ESTADOS_SIN_CHECKIN.has(estadoRecibido)
+    ? estadoRecibido
+    : esGestionSinCheckIn
+      ? "sucio"
+      : tieneHospedajeActivo && estadoRecibido === "reserva"
+        ? "o"
+        : estadoRecibido;
 
   const estiloBase = CONFIG_ESTADOS[estadoEfectivoClave] || CONFIG_ESTADOS["L"];
   const estilo = esDiaDeReserva ? CONFIG_ESTADOS.reserva : estiloBase;
@@ -336,7 +344,7 @@ export function HabitacionCard({
 
   const getActionText = () => {
     if (estaOcupada) return "Gestionar salida";
-    if (estaSuciaSinIngreso || estadoRecibido === "sucio") return "Ver habitación";
+    if (esGestionSinCheckIn) return "Ver habitación";
     if (esDiaDeReserva || estadoRecibido === "reserva") return "Ver reserva";
     return "Registrar ingreso";
   };
@@ -379,7 +387,7 @@ export function HabitacionCard({
   );
 
   const abrirDetalleReserva = () => {
-    if (!cajaAbierta || !reservaProxima || estaSuciaSinIngreso) return;
+    if (!cajaAbierta || !reservaProxima || esGestionSinCheckIn) return;
     setModalReservaAbierto(true);
   };
 
@@ -457,7 +465,7 @@ export function HabitacionCard({
             ? "opacity-50 cursor-not-allowed pointer-events-auto"
             : "cursor-pointer transform hover:-translate-y-1.5"
         } ${estilo.bg} ${
-          reservaProxima && !estaSuciaSinIngreso
+          reservaProxima && !esGestionSinCheckIn
             ? ""
             : `border-b-8 ${estilo.border}`
         } ${estilo.shadow}`}
@@ -561,7 +569,7 @@ export function HabitacionCard({
           </div>
         </div>
 
-        {reservaProxima && !estaSuciaSinIngreso && (
+        {reservaProxima && !esGestionSinCheckIn && (
           <button
             type="button"
             onClick={(e) => {
@@ -586,7 +594,7 @@ export function HabitacionCard({
         )}
       </div>
 
-      {modalReservaAbierto && reservaProxima && !estaSuciaSinIngreso && (
+      {modalReservaAbierto && reservaProxima && !esGestionSinCheckIn && (
         <DetalleReservaModal
           reserva={reservaProxima}
           habNumero={hab?.numero}
