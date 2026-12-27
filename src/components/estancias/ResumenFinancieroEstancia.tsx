@@ -27,25 +27,45 @@ export function ResumenFinancieroEstancia({
           </p>
           {movimientosCaja.length > 0 && (
             <ul className="mt-2 space-y-1 text-[11px] text-slate-600">
-              {movimientosCaja.map((m) => (
-                <li key={m.id} className="flex justify-between gap-2">
-                  <span>
-                    {m.fecha
+              {movimientosCaja.map((m, idx) => {
+                const fechaTexto =
+                  typeof m.fecha === "string" &&
+                  /^\d{4}-\d{2}-\d{2}$/.test(m.fecha)
+                    ? m.fecha.split("-").reverse().join("/")
+                    : m.fecha
                       ? new Date(m.fecha).toLocaleDateString("es-BO")
-                      : ""}{" "}
-                    · <strong>{m.cajeroNombre}</strong>{" "}
-                    <span className="text-slate-400">
-                      ({m.medioPagoLabel})
+                      : "";
+
+                const esOtraHab =
+                  m.habOrigen && String(m.habOrigen) !== String(habNumero);
+
+                return (
+                  <li
+                    key={`${m.id ?? "mov"}-${idx}-${m.fecha ?? ""}`}
+                    className="flex justify-between gap-2"
+                  >
+                    <span>
+                      {fechaTexto} · <strong>{m.cajeroNombre}</strong>{" "}
+                      <span className="text-slate-400">
+                        ({m.medioPagoLabel})
+                      </span>
+                      {m.esAdelantoReserva && (
+                        <span className="ml-1 bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase">
+                          Reserva
+                        </span>
+                      )}
+                      {esOtraHab && (
+                        <span className="ml-1 bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded text-[9px] font-bold">
+                          Hab. #{m.habOrigen}
+                        </span>
+                      )}
                     </span>
-                    {m.habOrigen && String(m.habOrigen) !== String(habNumero)
-                      ? ` (Hab. #${m.habOrigen})`
-                      : ""}
-                  </span>
-                  <span className="font-bold text-blue-700 shrink-0">
-                    Bs. {Number(m.montoCobrado).toFixed(2)}
-                  </span>
-                </li>
-              ))}
+                    <span className="font-bold text-blue-700 shrink-0">
+                      Bs. {Number(m.montoCobrado).toFixed(2)}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
