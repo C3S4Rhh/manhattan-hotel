@@ -10,6 +10,7 @@ import { VistaHabitaciones } from "@/components/VistaHabitaciones";
 import { VistaOpciones } from "@/components/VistaOpciones";
 import { CheckInModal } from "@/components/CheckInModal";
 import { CheckOutModal } from "@/components/CheckOutModal";
+import { HabitacionSuciaModal } from "@/components/habitacion/HabitacionSuciaModal";
 import { DirectorioHabitaciones } from "@/components/DirectorioHabitaciones";
 import { ListaClientesRegistrados } from "@/components/ListaClientesRegistrados";
 import { ReportesFinancieros } from "@/components/ReportesFinancieros";
@@ -28,6 +29,8 @@ import { supabase } from "@/lib/supabase";
 import { EstadoEstancias } from "@/components/EstadoEstancias";
 import { GestionCaja } from "@/components/GestionCaja";
 import { EstadisticasHotel } from "@/components/EstadisticasHotel";
+
+const ESTADOS_SIN_CHECKIN = new Set(["sucio", "alquiler", "admin"]);
 
 export default function Home() {
   const [vista, setVista] = useState<
@@ -53,28 +56,28 @@ export default function Home() {
     | "estadoestancias"
     | "estadisticas"
   >("inicio");
-const {
-  habitacionesFiltradas,
-  usuarioActivo,
-  loading,
-  setUsuarioActivo,
-  mostrarModalIn,
-  setMostrarModalIn,
-  mostrarModalOut,
-  setMostrarModalOut,
-  habSeleccionada,
-  soloOcupadas,
-  setSoloOcupadas,
-  verHuespedes,
-  setVerHuespedes,
-  manejarSeleccion,
-  cargarHabitaciones,
-  habitaciones,
-} = useDashboard((hab) => {
-  if (hab?.estado_actual === "O") {
-    setVista("estadoestancias");
-  }
-});
+  const {
+    habitacionesFiltradas,
+    usuarioActivo,
+    loading,
+    setUsuarioActivo,
+    mostrarModalIn,
+    setMostrarModalIn,
+    mostrarModalOut,
+    setMostrarModalOut,
+    habSeleccionada,
+    soloOcupadas,
+    setSoloOcupadas,
+    verHuespedes,
+    setVerHuespedes,
+    manejarSeleccion,
+    cargarHabitaciones,
+    habitaciones,
+  } = useDashboard((hab) => {
+    if (hab?.estado_actual === "O") {
+      setVista("estadoestancias");
+    }
+  });
 
   const [refresh, setRefresh] = useState(0);
   const {
@@ -118,6 +121,21 @@ const {
     );
 
   const volverHabitaciones = () => setVista("habitaciones");
+
+  const estadoHabSel = String(
+    habSeleccionada?.estado_actual || "",
+  )
+    .trim()
+    .toLowerCase();
+  const limpiezaHabSel = String(
+    habSeleccionada?.estado_limpieza || "",
+  )
+    .trim()
+    .toLowerCase();
+  const esGestionSinCheckIn =
+    Boolean(habSeleccionada) &&
+    !habSeleccionada?.hospedaje_activo &&
+    (ESTADOS_SIN_CHECKIN.has(estadoHabSel) || limpiezaHabSel === "sucio");
 
   return (
     <main className="bg-slate-50 min-h-screen">
@@ -190,7 +208,6 @@ const {
         {/* 2. CONFIGURACIÓN DE HABITACIONES */}
         {vista === "config" && (
           <div className="space-y-4">
-            
             <DirectorioHabitaciones
               habitaciones={habitaciones}
               onUpdate={() => cargarHabitaciones()}
@@ -210,28 +227,28 @@ const {
           </div>
         )}
 
- {vista === "estadoestancias" && (
-  <div className="space-y-6">
-    <button
-      onClick={volverHabitaciones}
-      className="text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 transition-colors"
-    >
-      ← Volver a Habitaciones
-    </button>
-    <EstadoEstancias
-      hab={habSeleccionada}
-      usuario={usuarioActivo}
-      onClose={volverHabitaciones}
-      onSuccess={() => {
-        volverHabitaciones();
-        cargarHabitaciones();
-      }}
-      onIrACheckout={() => {
-        setMostrarModalOut(true);
-      }}
-    />
-  </div>
-)}
+        {vista === "estadoestancias" && (
+          <div className="space-y-6">
+            <button
+              onClick={volverHabitaciones}
+              className="text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 transition-colors"
+            >
+              ← Volver a Habitaciones
+            </button>
+            <EstadoEstancias
+              hab={habSeleccionada}
+              usuario={usuarioActivo}
+              onClose={volverHabitaciones}
+              onSuccess={() => {
+                volverHabitaciones();
+                cargarHabitaciones();
+              }}
+              onIrACheckout={() => {
+                setMostrarModalOut(true);
+              }}
+            />
+          </div>
+        )}
 
         {/* 3. CENTRO DE HISTORIALES */}
         {vista === "centrohistorial" && (
@@ -404,21 +421,41 @@ const {
           }}
         />
       )}
-      {mostrarModalOut && (
-        <CheckOutModal
-          hab={habSeleccionada}
-          onClose={() => setMostrarModalOut(false)}
-          onSuccess={() => {
-            setMostrarModalOut(false);
-            cargarHabitaciones();
-            refrescarHuespedes();
-          }}
-          onVerEstado={(h) => {
-            setMostrarModalOut(false);
-            setVista("estadoestancias");
-          }}
-        />
-      )}
+      {mostrarModalOut &&
+        habSeleccionada &&
+        (esGestionSinCheckIn ? (
+          <HabitacionSuciaModal
+            hab={habSeleccionada}
+            onClose={() => setMostrarModalOut(false)}
+            onSuccess={() => {
+              setMostrarModalOut(false);
+              cargarHabitaciones();
+              refrescarHuespedes();
+            }}
+            onVerEstado={() => {
+              setMostrarModalOut(false);
+              setVista("estadoestancias");
+            }}
+            onEditarHabitacion={() => {
+              setMostrarModalOut(false);
+              setVista("config");
+            }}
+          />
+        ) : (
+          <CheckOutModal
+            hab={habSeleccionada}
+            onClose={() => setMostrarModalOut(false)}
+            onSuccess={() => {
+              setMostrarModalOut(false);
+              cargarHabitaciones();
+              refrescarHuespedes();
+            }}
+            onVerEstado={() => {
+              setMostrarModalOut(false);
+              setVista("estadoestancias");
+            }}
+          />
+        ))}
     </main>
   );
 }
