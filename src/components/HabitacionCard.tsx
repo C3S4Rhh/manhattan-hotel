@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useTiempoSalida } from "@/hook/useTiempoSalida";
 import { useListaHuespedes } from "@/hook/useListaHuespedes";
+import { useCronometroSalida } from "@/hook/useCronometroSalida";
+import { CronometroSalidaBadge } from "./habitacion/CronometroSalidaBadge";
+import { DetalleReservaModal } from "./habitacion/DetalleReservaModal";
 
 interface HabitacionCardProps {
   hab: any;
@@ -36,28 +39,6 @@ function isoToDisplay(iso?: string): string {
   return `${d}/${m}/${y}`;
 }
 
-function formatFechaCortaTexto(iso?: string): string {
-  if (!iso) return "—";
-  const limpia = iso.slice(0, 10);
-  const [y, m, d] = limpia.split("-").map(Number);
-  if (!y || !m || !d) return limpia;
-  const meses = [
-    "ene",
-    "feb",
-    "mar",
-    "abr",
-    "may",
-    "jun",
-    "jul",
-    "ago",
-    "sep",
-    "oct",
-    "nov",
-    "dic",
-  ];
-  return `${d} ${meses[m - 1] || ""} ${y}`;
-}
-
 function diferenciaDiasIso(desdeIso: string, hastaIso: string): number {
   const [y1, m1, d1] = desdeIso.slice(0, 10).split("-").map(Number);
   const [y2, m2, d2] = hastaIso.slice(0, 10).split("-").map(Number);
@@ -70,6 +51,79 @@ function diferenciaDiasIso(desdeIso: string, hastaIso: string): number {
 function normalizarRef(v: unknown): string {
   return String(v ?? "").trim();
 }
+
+const CONFIG_ESTADOS: Record<
+  string,
+  { border: string; bg: string; text: string; label: string; shadow: string }
+> = {
+  reserva: {
+    border: "border-violet-400",
+    bg: "bg-violet-50",
+    text: "text-violet-600",
+    label: "Reserva",
+    shadow: "shadow-violet-100/60",
+  },
+  ingreso: {
+    border: "border-sky-500",
+    bg: "bg-sky-50",
+    text: "text-sky-600",
+    label: "Ingreso",
+    shadow: "shadow-sky-100/50",
+  },
+  permanente: {
+    border: "border-emerald-500",
+    bg: "bg-emerald-50",
+    text: "text-emerald-600",
+    label: "Permanente",
+    shadow: "shadow-emerald-100/50",
+  },
+  sucio: {
+    border: "border-rose-500",
+    bg: "bg-rose-50",
+    text: "text-rose-500",
+    label: "Sucio",
+    shadow: "shadow-rose-100/50",
+  },
+  alquiler: {
+    border: "border-orange-500",
+    bg: "bg-orange-50",
+    text: "text-orange-600",
+    label: "Alquiler/Admin",
+    shadow: "shadow-orange-100/50",
+  },
+  admin: {
+    border: "border-orange-500",
+    bg: "bg-orange-50",
+    text: "text-orange-600",
+    label: "Alquiler/Admin",
+    shadow: "shadow-orange-100/50",
+  },
+  o: {
+    border: "border-emerald-500",
+    bg: "bg-emerald-100/70",
+    text: "text-rose-600",
+    label: "Ocupada",
+    shadow: "shadow-green-100/50",
+  },
+  L: {
+    border: "border-emerald-500",
+    bg: "bg-white",
+    text: "text-emerald-600",
+    label: "Libre",
+    shadow: "shadow-emerald-100/50",
+  },
+};
+
+const CONFIG_LIMPIEZA: Record<
+  string,
+  { bg: string; text: string; label: string }
+> = {
+  lo: { bg: "bg-blue-100", text: "text-blue-700", label: "L.O." },
+  sucio: { bg: "bg-rose-100", text: "text-rose-700", label: "Sucio" },
+  "s-12": { bg: "bg-amber-100", text: "text-amber-700", label: "S-12" },
+  limpio: { bg: "bg-emerald-100", text: "text-emerald-700", label: "Limpia" },
+  sl: { bg: "bg-emerald-100", text: "text-emerald-700", label: "S.L." },
+};
 
 export function HabitacionCard({
   hab,
@@ -88,8 +142,10 @@ export function HabitacionCard({
   const [modalReservaAbierto, setModalReservaAbierto] = useState(false);
   const [procesandoAccion, setProcesandoAccion] = useState(false);
 
-  const hoyIso = fechaReferencia || new Date().toLocaleDateString("en-CA");
+  const onReservaDetectadaRef = useRef(onReservaDetectada);
+  onReservaDetectadaRef.current = onReservaDetectada;
 
+  const hoyIso = fechaReferencia || new Date().toLocaleDateString("en-CA");
   const habId = normalizarRef(hab?.id);
   const habNumero = normalizarRef(hab?.numero);
   const habReservaDirecta =
@@ -103,7 +159,7 @@ export function HabitacionCard({
   const hospedajeActivo = hab?.hospedaje_activo;
 
   const totalHuespedesDinamico = huespedes.filter(
-    (h) => normalizarRef(h.habitacion_nro) === habNumero,
+    (h) => normalizarRef(h.habitacion_nro) === habNumero
   ).length;
 
   const totalClientes =
@@ -123,19 +179,44 @@ export function HabitacionCard({
     !tieneHospedajeActivo &&
     (estadoRecibido === "sucio" || limpiezaRecibida === "sucio");
 
+  const estaOcupada =
+    estadoNormalizado === "O" ||
+    estadoRecibido === "ingreso" ||
+    tieneHospedajeActivo;
+
+  const cantidadDias = hospedajeActivo?.cantidad_dias || 1;
+  const diasExtra = hospedajeActivo?.medios_dias_extra || 0;
+  const fechaIngreso = hospedajeActivo?.fecha_ingreso;
+
+  const horasRestantes = useTiempoSalida(
+    estadoNormalizado === "O" ? fechaIngreso : undefined,
+    cantidadDias,
+    diasExtra
+  );
+
+  const cronometroSalida = useCronometroSalida(
+    estaOcupada,
+    fechaIngreso,
+    cantidadDias,
+    diasExtra
+  );
+
+  const mostrarAlerta =
+    hab?.estado_actual === "O" && horasRestantes > 0 && horasRestantes <= 4;
+
   useEffect(() => {
     let activo = true;
 
     const actualizarReserva = (res: any | null) => {
       if (!activo) return;
       setReservaProxima(res);
-      onReservaDetectada?.(res);
+      onReservaDetectadaRef.current?.(res);
     };
 
     const mismaHabitacion = (r: any) => {
       const rHabId = normalizarRef(r?.id_habitacion ?? r?.habitaciones?.id);
       const rHabNum = normalizarRef(
-        r?.nro_habitacion ?? r?.habitaciones?.numero,
+        r?.nro_habitacion ?? r?.habitaciones?.numero
       );
       return (
         (habId !== "" && rHabId !== "" && rHabId === habId) ||
@@ -152,7 +233,6 @@ export function HabitacionCard({
       const inicioIso = String(r.fecha_inicio).slice(0, 10);
       const finIso = String(r.fecha_fin || r.fecha_inicio).slice(0, 10);
 
-      // Cubre el día consultado (rango [inicio, fin) o mismo día) o próxima en 0..2 días
       const cubreHoy =
         finIso > inicioIso
           ? inicioIso <= hoyIso && hoyIso < finIso
@@ -163,11 +243,6 @@ export function HabitacionCard({
       return cubreHoy || esProxima;
     };
 
-    const procesarLista = (lista: any[]) => {
-      const encontrada = lista.find(esReservaActivaOProxima) || null;
-      actualizarReserva(encontrada);
-    };
-
     if (habReservaDirecta && esReservaActivaOProxima(habReservaDirecta)) {
       actualizarReserva(habReservaDirecta);
       return () => {
@@ -176,7 +251,7 @@ export function HabitacionCard({
     }
 
     if (tieneReservasExternas && reservasExternas) {
-      procesarLista(reservasExternas);
+      actualizarReserva(reservasExternas.find(esReservaActivaOProxima) || null);
       return () => {
         activo = false;
       };
@@ -194,7 +269,7 @@ export function HabitacionCard({
       const f = new Date(y, m - 1, d + 2);
       const limiteIso = `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(
         2,
-        "0",
+        "0"
       )}-${String(f.getDate()).padStart(2, "0")}`;
 
       let query = supabase
@@ -232,92 +307,21 @@ export function HabitacionCard({
     hoyIso,
     tieneReservasExternas,
     reservasExternas,
-    onReservaDetectada,
   ]);
 
   const esDiaDeReserva =
     !tieneHospedajeActivo &&
     !estaSuciaSinIngreso &&
     Boolean(reservaProxima?.fecha_inicio) &&
-    String(reservaProxima.fecha_inicio).slice(0, 10) <= hoyIso &&
-    hoyIso <=
-      String(reservaProxima.fecha_fin || reservaProxima.fecha_inicio).slice(
-        0,
-        10,
-      );
-
-  const CONFIG_ESTADOS: Record<
-    string,
-    { border: string; bg: string; text: string; label: string; shadow: string }
-  > = {
-    reserva: {
-      border: "border-violet-400",
-      bg: "bg-violet-50",
-      text: "text-violet-600",
-      label: "Reserva",
-      shadow: "shadow-violet-100/60",
-    },
-    ingreso: {
-      border: "border-sky-500",
-      bg: "bg-sky-50",
-      text: "text-sky-600",
-      label: "Ingreso",
-      shadow: "shadow-sky-100/50",
-    },
-    permanente: {
-      border: "border-emerald-500",
-      bg: "bg-emerald-50",
-      text: "text-emerald-600",
-      label: "Permanente",
-      shadow: "shadow-emerald-100/50",
-    },
-    sucio: {
-      border: "border-rose-500",
-      bg: "bg-rose-50",
-      text: "text-rose-500",
-      label: "Sucio",
-      shadow: "shadow-rose-100/50",
-    },
-    alquiler: {
-      border: "border-orange-500",
-      bg: "bg-orange-50",
-      text: "text-orange-600",
-      label: "Alquiler/Admin",
-      shadow: "shadow-orange-100/50",
-    },
-    admin: {
-      border: "border-orange-500",
-      bg: "bg-orange-50",
-      text: "text-orange-600",
-      label: "Alquiler/Admin",
-      shadow: "shadow-orange-100/50",
-    },
-    o: {
-      border: "border-emerald-500",
-      bg: "bg-emerald-100/70",
-      text: "text-rose-600",
-      label: "Ocupada",
-      shadow: "shadow-green-100/50",
-    },
-    L: {
-      border: "border-emerald-500",
-      bg: "bg-white",
-      text: "text-emerald-600",
-      label: "Libre",
-      shadow: "shadow-emerald-100/50",
-    },
-  };
-
-  const CONFIG_LIMPIEZA: Record<
-    string,
-    { bg: string; text: string; label: string }
-  > = {
-    lo: { bg: "bg-blue-100", text: "text-blue-700", label: "L.O." },
-    sucio: { bg: "bg-rose-100", text: "text-rose-700", label: "Sucio" },
-    "s-12": { bg: "bg-amber-100", text: "text-amber-700", label: "S-12" },
-    limpio: { bg: "bg-emerald-100", text: "text-emerald-700", label: "Limpia" },
-    sl: { bg: "bg-emerald-100", text: "text-emerald-700", label: "S.L." },
-  };
+    (() => {
+      const inicioIso = String(reservaProxima.fecha_inicio).slice(0, 10);
+      const finIso = String(
+        reservaProxima.fecha_fin || reservaProxima.fecha_inicio
+      ).slice(0, 10);
+      return finIso > inicioIso
+        ? inicioIso <= hoyIso && hoyIso < finIso
+        : inicioIso === hoyIso;
+    })();
 
   const estadoEfectivoClave = estaSuciaSinIngreso
     ? "sucio"
@@ -327,37 +331,13 @@ export function HabitacionCard({
 
   const estiloBase = CONFIG_ESTADOS[estadoEfectivoClave] || CONFIG_ESTADOS["L"];
   const estilo = esDiaDeReserva ? CONFIG_ESTADOS.reserva : estiloBase;
-
   const estiloLimpieza =
     CONFIG_LIMPIEZA[limpiezaRecibida] || CONFIG_LIMPIEZA["limpio"];
 
-  const cantidadDias = hospedajeActivo?.cantidad_dias || 1;
-  const diasExtra = hospedajeActivo?.medios_dias_extra || 0;
-  const fechaIngreso = hospedajeActivo?.fecha_ingreso;
-
-  const horasRestantes = useTiempoSalida(
-    estadoNormalizado === "O" ? fechaIngreso : undefined,
-    cantidadDias,
-    diasExtra,
-  );
-
-  const mostrarAlerta =
-    hab?.estado_actual === "O" && horasRestantes > 0 && horasRestantes <= 4;
-
   const getActionText = () => {
-    if (
-      estadoNormalizado === "O" ||
-      estadoRecibido === "ingreso" ||
-      tieneHospedajeActivo
-    ) {
-      return "Gestionar salida";
-    }
-    if (estaSuciaSinIngreso || estadoRecibido === "sucio") {
-      return "Ver habitación";
-    }
-    if (esDiaDeReserva || estadoRecibido === "reserva") {
-      return "Ver reserva";
-    }
+    if (estaOcupada) return "Gestionar salida";
+    if (estaSuciaSinIngreso || estadoRecibido === "sucio") return "Ver habitación";
+    if (esDiaDeReserva || estadoRecibido === "reserva") return "Ver reserva";
     return "Registrar ingreso";
   };
 
@@ -376,7 +356,7 @@ export function HabitacionCard({
     if (reservaProxima?.fecha_inicio && reservaProxima?.fecha_fin) {
       const diff = diferenciaDiasIso(
         reservaProxima.fecha_inicio,
-        reservaProxima.fecha_fin,
+        reservaProxima.fecha_fin
       );
       return diff > 0 ? diff : 1;
     }
@@ -395,24 +375,11 @@ export function HabitacionCard({
     reservaProxima?.tipo_pago === "qr" ? adelantoReserva : 0;
   const deudaPendienteReserva = Math.max(
     0,
-    precioEstanciaReserva - adelantoReserva,
+    precioEstanciaReserva - adelantoReserva
   );
 
-  const codigoReservaCorto = reservaProxima?.id
-    ? `R-${String(reservaProxima.id).replace(/-/g, "").slice(0, 8).toUpperCase()}`
-    : "RESERVA";
-
-  const estadoReservaTexto = reservaProxima?.hora_confirmada
-    ? "Confirmada"
-    : reservaProxima?.estado
-      ? String(reservaProxima.estado).charAt(0).toUpperCase() +
-        String(reservaProxima.estado).slice(1)
-      : "Confirmada";
-
   const abrirDetalleReserva = () => {
-    if (!cajaAbierta || !reservaProxima || estaSuciaSinIngreso) {
-      return;
-    }
+    if (!cajaAbierta || !reservaProxima || estaSuciaSinIngreso) return;
     setModalReservaAbierto(true);
   };
 
@@ -466,7 +433,7 @@ export function HabitacionCard({
           .eq("id", reservaProxima.id);
       }
       setReservaProxima(null);
-      onReservaDetectada?.(null);
+      onReservaDetectadaRef.current?.(null);
       setModalReservaAbierto(false);
     } finally {
       setProcesandoAccion(false);
@@ -495,7 +462,6 @@ export function HabitacionCard({
             : `border-b-8 ${estilo.border}`
         } ${estilo.shadow}`}
       >
-        {/* Cuerpo superior de la tarjeta */}
         <div className="p-6 pb-4 flex-1 flex flex-col justify-between">
           <div>
             <div className="flex justify-between items-start mb-4">
@@ -534,14 +500,15 @@ export function HabitacionCard({
                   {estiloLimpieza.label}
                 </span>
 
-                {(estadoNormalizado === "O" || tieneHospedajeActivo) &&
-                  totalClientes > 0 && (
-                    <span className="self-start px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-tighter bg-yellow-500 text-white shadow-xs flex items-center gap-1">
-                      <span>👥</span> {totalClientes}{" "}
-                      {totalClientes === 1 ? "Huésped" : "Huéspedes"}
-                    </span>
-                  )}
+                {estaOcupada && totalClientes > 0 && (
+                  <span className="self-start px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-tighter bg-yellow-500 text-white shadow-xs flex items-center gap-1">
+                    <span>👥</span> {totalClientes}{" "}
+                    {totalClientes === 1 ? "Huésped" : "Huéspedes"}
+                  </span>
+                )}
               </div>
+
+              <CronometroSalidaBadge cronometro={cronometroSalida} />
 
               <div className="space-y-1.5 my-1">
                 {hab?.observaciones ? (
@@ -561,7 +528,6 @@ export function HabitacionCard({
             </div>
           </div>
 
-          {/* Precio Base + Acción */}
           <div className="pt-3 border-t border-slate-200/50 space-y-2.5">
             <div className="flex justify-end">
               <div className="flex items-baseline justify-end gap-2 whitespace-nowrap">
@@ -595,7 +561,6 @@ export function HabitacionCard({
           </div>
         </div>
 
-        {/* Franja inferior morada cuando hay reserva pendiente (0-2 días) y la habitación no está sucia */}
         {reservaProxima && !estaSuciaSinIngreso && (
           <button
             type="button"
@@ -621,179 +586,28 @@ export function HabitacionCard({
         )}
       </div>
 
-      {/* Modal "Detalle de reserva" */}
       {modalReservaAbierto && reservaProxima && !estaSuciaSinIngreso && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setModalReservaAbierto(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Detalle de reserva"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden"
-          >
-            <div className="px-6 py-5 border-b border-slate-100 flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-xl font-black text-slate-800 tracking-tight">
-                  Detalle de reserva
-                </h2>
-                <p className="text-xs font-medium text-slate-400 mt-0.5">
-                  {codigoReservaCorto} · {estadoReservaTexto}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setModalReservaAbierto(false)}
-                aria-label="Cerrar"
-                className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-700 font-bold text-lg flex items-center justify-center transition-colors cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="px-6 py-2 divide-y divide-slate-100 text-sm">
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Huésped</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {reservaProxima.huesped_nombre ||
-                    reservaProxima.cliente ||
-                    "—"}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Habitaciones</span>
-                <span className="font-bold text-slate-800 text-right">
-                  #{hab?.numero}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Ingreso</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {String(reservaProxima.fecha_inicio || "").slice(0, 10) ||
-                    "—"}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Salida prevista</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {formatFechaCortaTexto(reservaProxima.fecha_fin)}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Noches</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {nochesReserva}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Recepcionista de ingreso</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {reservaProxima.responsable || "No registrado"}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Pago en efectivo / QR</span>
-                <span className="font-bold text-slate-800 text-right">
-                  Bs {pagoEfectivoReserva} / Bs {pagoQrReserva}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Precio de la estancia</span>
-                <span className="font-bold text-slate-800 text-right">
-                  Bs {precioEstanciaReserva}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Deuda pendiente</span>
-                <span className="font-bold text-slate-800 text-right">
-                  Bs {deudaPendienteReserva}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Hora de la reserva</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {reservaProxima.hora_llegada
-                    ? String(reservaProxima.hora_llegada).slice(0, 5)
-                    : "Sin confirmar"}
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Personas</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {reservaProxima.nro_personas ?? 1}
-                </span>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap bg-white">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setModalReservaAbierto(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
-                >
-                  Volver
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalReservaAbierto(false);
-                    if (onEditarReserva) {
-                      onEditarReserva(reservaProxima, hab);
-                    } else if (onVerReservaCompleta) {
-                      onVerReservaCompleta(reservaProxima, hab);
-                    }
-                  }}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
-                >
-                  Editar
-                </button>
-
-                <button
-                  type="button"
-                  disabled={procesandoAccion}
-                  onClick={handleCancelarReservaClick}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer disabled:opacity-50"
-                >
-                  Cancelar reserva
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleRegistrarIngresoDesdeDetalle}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs cursor-pointer"
-                >
-                  Registrar ingreso
-                </button>
-
-                <button
-                  type="button"
-                  disabled={procesandoAccion}
-                  onClick={handleCancelarReservaClick}
-                  className="px-4 py-2.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-xs font-bold text-rose-600 cursor-pointer disabled:opacity-50"
-                >
-                  Anular ficha
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <DetalleReservaModal
+          reserva={reservaProxima}
+          habNumero={hab?.numero}
+          nochesReserva={nochesReserva}
+          precioEstanciaReserva={precioEstanciaReserva}
+          pagoEfectivoReserva={pagoEfectivoReserva}
+          pagoQrReserva={pagoQrReserva}
+          deudaPendienteReserva={deudaPendienteReserva}
+          procesandoAccion={procesandoAccion}
+          onClose={() => setModalReservaAbierto(false)}
+          onEditar={() => {
+            setModalReservaAbierto(false);
+            if (onEditarReserva) {
+              onEditarReserva(reservaProxima, hab);
+            } else if (onVerReservaCompleta) {
+              onVerReservaCompleta(reservaProxima, hab);
+            }
+          }}
+          onCancelar={handleCancelarReservaClick}
+          onRegistrarIngreso={handleRegistrarIngresoDesdeDetalle}
+        />
       )}
     </>
   );
