@@ -35,6 +35,7 @@ export async function cargarDetallesEstanciaService({
   let consultaHospedaje = supabase.from("hospedajes").select(`
       id,
       id_habitacion,
+      id_reserva,
       nombre_huesped,
       empresa,
       nro_pax,
@@ -200,18 +201,19 @@ export async function cargarDetallesEstanciaService({
     ? new Date(hospedajeData.fecha_ingreso)
     : new Date();
 
-  const totalFilas = calcularTotalFilasEstancia(hospedajeData);
+  const totalFilas = Math.max(1, calcularTotalFilasEstancia(hospedajeData));
 
   const totalCobradoCaja = movimientosSinDuplicados.reduce(
     (acc, item) => acc + Number(item.montoCobrado || 0),
     0,
   );
 
+  const precioAcordadoTotal = Number(hospedajeData.precio_acordado || 0);
   const precioUnitarioDia =
-    precioBaseRef > 0
-      ? precioBaseRef
-      : Number(hospedajeData.precio_acordado || 0) > 0
-        ? Number(hospedajeData.precio_acordado)
+    precioAcordadoTotal > 0
+      ? precioAcordadoTotal / totalFilas
+      : precioBaseRef > 0
+        ? precioBaseRef
         : totalCobradoCaja > 0
           ? totalCobradoCaja / totalFilas
           : 150;
@@ -287,45 +289,7 @@ export async function cargarDetallesEstanciaService({
     };
   });
 
-  // 2) Si queda saldo pagado extra (por ejemplo, tarifa acordada mayor a precioBaseRef),
-  //    asignarlo a la última fila para que Total Pagado coincida exacto con Caja
-  const sobranteTotal = colaPagos.reduce(
-    (acc, p) => acc + Math.max(0, p.restante),
-    0,
-  );
-  if (sobranteTotal > 0.001 && filasGeneradas.length > 0) {
-    const ultimaFila = filasGeneradas[filasGeneradas.length - 1];
-    ultimaFila.aCuenta += sobranteTotal;
-    colaPagos.forEach((p) => {
-      if (p.restante > 0.001) {
-        if (p.cajero && !ultimaFila.cajerosLista.includes(p.cajero)) {
-          ultimaFila.cajerosLista.push(p.cajero);
-        }
-        if (
-          p.medioPago &&
-          p.medioPago !== "-" &&
-          !ultimaFila.mediosLista.includes(p.medioPago)
-        ) {
-          ultimaFila.mediosLista.push(p.medioPago);
-        }
-        p.restante = 0;
-      }
-    });
-    ultimaFila.responsableCobro =
-      ultimaFila.cajerosLista.length > 0
-        ? ultimaFila.cajerosLista.join(", ")
-        : "Sin cobro";
-    ultimaFila.medioPago =
-      ultimaFila.mediosLista.length > 0
-        ? ultimaFila.mediosLista.join(", ")
-        : "-";
-    ultimaFila.saldoTotalDia = Math.max(
-      0,
-      ultimaFila.precioHabitacion - ultimaFila.aCuenta,
-    );
-  }
-
-  // 3) Aplicar descuento restante sobre días con saldo pendiente
+  // 2) Aplicar descuento restante sobre días con saldo pendiente
   const filasFinales = filasGeneradas.map((fila) => {
     let descuentoEsteDia = 0;
     const pendienteAntesDesc = Math.max(
