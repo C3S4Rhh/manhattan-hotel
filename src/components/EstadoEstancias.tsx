@@ -5,6 +5,19 @@ import { useDetallesEstancia } from "@/hook/useDetallesEstancia";
 import { ResumenFinancieroEstancia } from "@/components/estancias/ResumenFinancieroEstancia";
 import { TablaSeguimientoDiario } from "@/components/estancias/TablaSeguimientoDiario";
 
+function formatearFechaHora(valor?: string | null) {
+  if (!valor) return null;
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return String(valor);
+  return fecha.toLocaleString("es-BO", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function EstadoEstancias({
   hab,
   usuario,
@@ -61,14 +74,31 @@ export function EstadoEstancias({
     });
   };
 
+  const sumaPreciosDias = historialDias.reduce(
+    (acc, f) => acc + Number(f.precioHabitacion || 0),
+    0,
+  );
+  const acordadoUnitario =
+    historialDias.length > 0
+      ? Number((sumaPreciosDias / historialDias.length).toFixed(2))
+      : Number(registro?.precio_acordado || 0);
+  const mostrarAcordadoHeader =
+    historialDias.length > 0 &&
+    precioBaseHab > 0 &&
+    Math.abs(acordadoUnitario - precioBaseHab) >= 0.01;
+
+  const fechaIngresoRaw =
+    registro?.fecha_ingreso ||
+    registro?.created_at ||
+    hab?.hospedaje_activo?.fecha_ingreso ||
+    null;
+  const fechaIngresoTexto = formatearFechaHora(fechaIngresoRaw) || "Sin registrar";
+
   const handleGuardarCambios = async () => {
     if (!registro?.id) return;
     setGuardando(true);
     try {
-      const sumaPrecios = historialDias.reduce(
-        (acc, f) => acc + Number(f.precioHabitacion || 0),
-        0,
-      );
+      const sumaPrecios = sumaPreciosDias;
       const totalCobrado = movimientosCaja.reduce(
         (acc, m) => acc + Number(m.montoCobrado || 0),
         0,
@@ -82,7 +112,8 @@ export function EstadoEstancias({
       const { error } = await supabase
         .from("hospedajes")
         .update({
-          precio_acordado: precioBaseHab || registro.precio_acordado,
+          precio_acordado:
+            sumaPrecios > 0 ? sumaPrecios : registro.precio_acordado,
           a_cuenta: totalCobrado,
           saldo_total: sumaPrecios,
           cuenta_pendiente: saldoRestante,
@@ -148,6 +179,11 @@ export function EstadoEstancias({
                   Precio Habitación: Bs. {precioBaseHab.toFixed(2)} / día
                 </span>
               )}
+              {mostrarAcordadoHeader && (
+                <span className="bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold px-3 py-1 rounded-full">
+                  Acordado: Bs. {acordadoUnitario.toFixed(2)} / noche
+                </span>
+              )}
               {historialDias.length > 0 && (
                 <span className="bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-xs font-bold px-3 py-1 rounded-full">
                   {historialDias.length}{" "}
@@ -210,6 +246,10 @@ export function EstadoEstancias({
                   </p>
                 )}
                 <p className="pt-1">
+                  <strong className="text-slate-900">Fecha Ingreso:</strong>{" "}
+                  {fechaIngresoTexto}
+                </p>
+                <p>
                   <strong className="text-slate-900">
                     Responsable Check-In:
                   </strong>{" "}
@@ -279,9 +319,7 @@ export function EstadoEstancias({
           {registro && onIrACheckout && (
             <button
               type="button"
-              onClick={() =>
-                onIrACheckout({ hab, hospedaje: registro })
-              }
+              onClick={() => onIrACheckout({ hab, hospedaje: registro })}
               className="bg-rose-600 text-white px-6 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-rose-700 transition-all shadow-md shadow-rose-600/20"
             >
               Ir a Gestión de Salida
