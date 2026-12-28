@@ -101,12 +101,16 @@ export function ResumenFinancieroEstancia({
       <div className="bg-emerald-50/60 border border-emerald-200 p-4 rounded-2xl flex flex-col justify-between">
         <div>
           <span className="text-[10px] font-black text-emerald-700 uppercase tracking-wider block">
-            💵 Total Pagado y Saldo
+            💵 Total Pagado y Deuda
+          </span>       
+        </div>
+        <div className="bg-white px-4 py-2 rounded-xl border border-red-200 shadow-sm text-right mt-3">
+          <span className="text-[9px] font-bold text-red-400 uppercase block">
+            Deuda restante
           </span>
-          <p className="text-xs font-semibold text-slate-700 mt-1">
-            Saldo restante:{" "}
-            <strong>Bs. {saldoPendienteTotal.toFixed(2)}</strong>
-          </p>
+          <span className="text-sm font-black text-red-600">
+            Bs. {saldoPendienteTotal.toFixed(2)}
+          </span>
         </div>
         <div className="bg-white px-4 py-2 rounded-xl border border-emerald-200 shadow-sm text-right mt-3">
           <span className="text-[9px] font-bold text-slate-400 uppercase block">
