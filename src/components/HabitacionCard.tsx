@@ -44,6 +44,7 @@ export function HabitacionCard({
     mostrarAlerta,
     mostrarDeudaPendiente,
     saldoPendienteCalculado,
+    precioAcordadoUnitario,
     actionText,
     fechaReservaDisplay,
     textoHoraLlegada,
@@ -67,6 +68,11 @@ export function HabitacionCard({
   });
 
   const mostrarReservaFooter = Boolean(reservaProxima) && !esGestionSinCheckIn;
+  const precioBaseNum = Number(hab?.precio_base || 0);
+  const mostrarAcordado =
+    estaOcupada &&
+    precioAcordadoUnitario !== null &&
+    Math.abs(precioAcordadoUnitario - precioBaseNum) >= 0.01;
 
   return (
     <div
@@ -159,7 +165,7 @@ export function HabitacionCard({
         </div>
 
         <div className="pt-3 border-t border-slate-200/50 space-y-2.5">
-          <div className="flex justify-end">
+          <div className="flex flex-col items-end">
             <div className="flex items-baseline justify-end gap-2 whitespace-nowrap">
               <span className="text-[14px] font-bold text-slate-500 uppercase">
                 Precio Base
@@ -170,6 +176,12 @@ export function HabitacionCard({
                 Bs. {hab?.precio_base}
               </span>
             </div>
+
+            {mostrarAcordado && (
+              <span className="text-[11px] font-bold text-slate-500 tabular-nums whitespace-nowrap">
+                Acordado: Bs. {precioAcordadoUnitario}/noche
+              </span>
+            )}
           </div>
 
           <button
