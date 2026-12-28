@@ -42,6 +42,7 @@ export function useHabitacionCardData({
   const [modalReservaAbierto, setModalReservaAbierto] = useState(false);
   const [procesandoAccion, setProcesandoAccion] = useState(false);
   const [saldoRemoto, setSaldoRemoto] = useState<number | null>(null);
+  const [precioAcordadoRemoto, setPrecioAcordadoRemoto] = useState<number | null>(null);
 
   const onReservaDetectadaRef = useRef(onReservaDetectada);
   onReservaDetectadaRef.current = onReservaDetectada;
@@ -87,9 +88,14 @@ export function useHabitacionCardData({
       estadoRecibido === "ingreso" ||
       tieneHospedajeActivo);
 
+  const cantidadDias = hospedajeActivo?.cantidad_dias || 1;
+  const diasExtra = hospedajeActivo?.medios_dias_extra || 0;
+  const fechaIngreso = hospedajeActivo?.fecha_ingreso;
+
   useEffect(() => {
     let activo = true;
     setSaldoRemoto(null);
+    setPrecioAcordadoRemoto(null);
 
     if (!estaOcupada) return;
 
@@ -97,7 +103,7 @@ export function useHabitacionCardData({
       let query = supabase
         .from("hospedajes")
         .select(
-          "id, estado, precio_acordado, medios_dias_extra, descuento_monto, a_cuenta"
+          "id, estado, precio_acordado, cantidad_dias, medios_dias_extra, descuento_monto, a_cuenta"
         );
 
       if (hospedajeId) {
@@ -114,21 +120,37 @@ export function useHabitacionCardData({
 
       const { data, error } = await query.maybeSingle();
       if (error || !activo) return;
-      setSaldoRemoto(data ? calcularSaldoCheckOut(data, hab?.precio_base) : 0);
+
+      if (!data) {
+        setSaldoRemoto(0);
+        setPrecioAcordadoRemoto(null);
+        return;
+      }
+
+      setSaldoRemoto(calcularSaldoCheckOut(data, hab?.precio_base));
+
+      const totalAcordado = Number(data.precio_acordado || 0);
+      const dias = Math.max(1, Number(data.cantidad_dias || cantidadDias || 1));
+      setPrecioAcordadoRemoto(
+        totalAcordado > 0 ? Number((totalAcordado / dias).toFixed(2)) : null
+      );
     };
 
     cargarSaldo();
     return () => {
       activo = false;
     };
-  }, [estaOcupada, hospedajeId, habId, hab?.precio_base]);
+  }, [estaOcupada, hospedajeId, habId, hab?.precio_base, cantidadDias]);
 
   const saldoPendienteCalculado = saldoRemoto ?? 0;
   const mostrarDeudaPendiente = estaOcupada && saldoPendienteCalculado > 0;
 
-  const cantidadDias = hospedajeActivo?.cantidad_dias || 1;
-  const diasExtra = hospedajeActivo?.medios_dias_extra || 0;
-  const fechaIngreso = hospedajeActivo?.fecha_ingreso;
+  const precioAcordadoTotal = Number(hospedajeActivo?.precio_acordado || 0);
+  const precioAcordadoUnitario =
+    precioAcordadoRemoto ??
+    (estaOcupada && precioAcordadoTotal > 0
+      ? Number((precioAcordadoTotal / Math.max(1, cantidadDias)).toFixed(2))
+      : null);
 
   const horasRestantes = useTiempoSalida(
     estaOcupada && estadoNormalizado === "O" ? fechaIngreso : undefined,
@@ -389,6 +411,7 @@ export function useHabitacionCardData({
     mostrarAlerta,
     mostrarDeudaPendiente,
     saldoPendienteCalculado,
+    precioAcordadoUnitario,
     actionText,
     fechaReservaDisplay: reservaProxima
       ? isoToDisplay(reservaProxima.fecha_inicio || reservaProxima.fecha)
