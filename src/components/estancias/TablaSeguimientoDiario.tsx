@@ -40,7 +40,7 @@ export function TablaSeguimientoDiario({
               <tr key={fila.id || index} className="hover:bg-slate-50/50">
                 <td className="p-3 font-bold">{fila.fecha}</td>
                 <td className="p-3 text-center font-bold text-blue-600">
-                  {fila.numPersonas} Pax
+                  {fila.numPersonas} Persona(s)
                 </td>
                 <td className="p-3 text-right">
                   <input
