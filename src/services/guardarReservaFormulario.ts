@@ -50,6 +50,9 @@ export async function guardarReservaFormulario({
     const montoTotalActualizado =
       Number(habSeleccionada?.precio_base || 0) * dias;
 
+   const adelantoEfectivo = tipoPago === "efectivo" ? adelantoTotal : 0;
+    const adelantoQr = tipoPago === "qr" ? adelantoTotal : 0;
+
     const { error: updateError } = await supabase
       .from("reservas")
       .update({
@@ -58,11 +61,14 @@ export async function guardarReservaFormulario({
         fecha_inicio: isoInicio,
         fecha_fin: isoFin,
         hora_llegada: horaFormateada,
+        hora_confirmada: horaConfirmada,
         nro_personas: formData.nro_personas,
         observaciones: formData.observaciones.trim() || null,
         id_habitacion: idHab,
         cantidad_dias: dias,
         monto_adelanto: adelantoTotal,
+        adelanto_efectivo: adelantoEfectivo,
+        adelanto_qr: adelantoQr,
         monto_total: montoTotalActualizado,
       })
       .eq("id", reservaEditarId);
