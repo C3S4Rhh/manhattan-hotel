@@ -5,17 +5,25 @@ import { useDetallesEstancia } from "@/hook/useDetallesEstancia";
 import { ResumenFinancieroEstancia } from "@/components/estancias/ResumenFinancieroEstancia";
 import { TablaSeguimientoDiario } from "@/components/estancias/TablaSeguimientoDiario";
 
-function formatearFechaHora(valor?: string | null) {
-  if (!valor) return null;
-  const fecha = new Date(valor);
-  if (Number.isNaN(fecha.getTime())) return String(valor);
-  return fecha.toLocaleString("es-BO", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function formatearFechaTabla(valor?: string | null) {
+  if (!valor) return "Sin registrar";
+  const match = String(valor).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  return String(valor);
+}
+
+function formatearHoraTabla(valor?: string | null, fallbackTimestamp?: string | null) {
+  if (valor) {
+    return String(valor).slice(0, 5);
+  }
+  if (fallbackTimestamp) {
+    const match = String(fallbackTimestamp).match(/T(\d{2}:\d{2})| (\d{2}:\d{2})/);
+    const hora = match?.[1] || match?.[2];
+    if (hora) return hora;
+  }
+  return "Sin registrar";
 }
 
 export function EstadoEstancias({
@@ -93,7 +101,11 @@ export function EstadoEstancias({
     registro?.created_at ||
     hab?.hospedaje_activo?.fecha_ingreso ||
     null;
-  const fechaIngresoTexto = formatearFechaHora(fechaIngresoRaw) || "Sin registrar";
+  const fechaIngresoTexto = formatearFechaTabla(fechaIngresoRaw);
+  const horaIngresoTexto = formatearHoraTabla(
+    registro?.hora_ingreso,
+    fechaIngresoRaw,
+  );
 
   const handleGuardarCambios = async () => {
     if (!registro?.id) return;
@@ -273,6 +285,10 @@ export function EstadoEstancias({
                   {fechaIngresoTexto}
                 </p>
                 <p>
+                  <strong className="text-slate-900">Hora Ingreso:</strong>{" "}
+                  {horaIngresoTexto}
+                </p>
+                <p>
                   <strong className="text-slate-900">
                     Responsable Check-In:
                   </strong>{" "}
@@ -295,7 +311,7 @@ export function EstadoEstancias({
                 <p>
                   <strong className="text-slate-900">Fecha Salida:</strong>{" "}
                   {registro?.fecha_salida
-                    ? new Date(registro.fecha_salida).toLocaleString("es-BO")
+                    ? formatearFechaTabla(registro.fecha_salida)
                     : "En curso"}
                 </p>
                 <p>
