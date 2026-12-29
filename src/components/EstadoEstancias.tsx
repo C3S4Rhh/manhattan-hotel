@@ -32,6 +32,7 @@ export function EstadoEstancias({
   onIrACheckout?: (datos: { hab: any; hospedaje: any }) => void;
 }) {
   const [guardando, setGuardando] = useState(false);
+  const [cerrarPorBackdrop, setCerrarPorBackdrop] = useState(false);
 
   const displayResponsable =
     usuario?.nombre || usuario?.user_metadata?.nombre || "admin";
@@ -54,11 +55,11 @@ export function EstadoEstancias({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !guardando) onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [onClose, guardando]);
 
   const handleCambiarPrecioDia = (index: number, nuevoPrecio: number) => {
     setHistorialDias((prev) => {
@@ -151,8 +152,14 @@ export function EstadoEstancias({
 
   if (cargando) {
     return (
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-        <div className="bg-white p-8 rounded-3xl text-center">
+      <div
+        onClick={onClose}
+        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="bg-white p-8 rounded-3xl text-center"
+        >
           <p className="font-bold text-slate-500 uppercase text-xs">
             Cargando datos financieros...
           </p>
@@ -162,8 +169,23 @@ export function EstadoEstancias({
   }
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-      <div className="bg-white rounded-[32px] w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      onMouseDown={(e) => {
+        setCerrarPorBackdrop(!guardando && e.target === e.currentTarget);
+      }}
+      onClick={(e) => {
+        if (cerrarPorBackdrop && e.target === e.currentTarget) {
+          onClose();
+        }
+        setCerrarPorBackdrop(false);
+      }}
+      className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-[100] flex items-center justify-center p-4"
+    >
+      <div
+        onMouseDown={() => setCerrarPorBackdrop(false)}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-[32px] w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      >
         {/* Header */}
         <div className="bg-slate-950 p-6 text-white shrink-0 flex justify-between items-center">
           <div>
@@ -205,8 +227,9 @@ export function EstadoEstancias({
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white transition-colors text-2xl font-bold"
+            className="text-slate-400 hover:text-white transition-colors text-2xl font-bold cursor-pointer"
           >
             ×
           </button>
@@ -311,7 +334,7 @@ export function EstadoEstancias({
               type="button"
               disabled={guardando}
               onClick={handleGuardarCambios}
-              className="bg-slate-900 text-white px-5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-slate-800 disabled:opacity-50 transition-all"
+              className="bg-slate-900 text-white px-5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-slate-800 disabled:opacity-50 transition-all cursor-pointer"
             >
               {guardando ? "Guardando..." : "Guardar Cambios"}
             </button>
@@ -320,7 +343,7 @@ export function EstadoEstancias({
             <button
               type="button"
               onClick={() => onIrACheckout({ hab, hospedaje: registro })}
-              className="bg-rose-600 text-white px-6 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-rose-700 transition-all shadow-md shadow-rose-600/20"
+              className="bg-rose-600 text-white px-6 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-rose-700 transition-all shadow-md shadow-rose-600/20 cursor-pointer"
             >
               Ir a Gestión de Salida
             </button>
@@ -328,7 +351,7 @@ export function EstadoEstancias({
           <button
             type="button"
             onClick={onClose}
-            className="bg-slate-200 text-slate-700 px-6 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-slate-300 transition-all"
+            className="bg-slate-200 text-slate-700 px-6 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider hover:bg-slate-300 transition-all cursor-pointer"
           >
             Cerrar Vista
           </button>
