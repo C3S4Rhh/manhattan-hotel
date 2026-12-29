@@ -20,6 +20,18 @@ interface FormularioReservaProps {
   reservaEditar?: any | null;
 }
 
+function resolverTipoPagoInicial(
+  reservaEditar: any | null
+): "efectivo" | "qr" | "sin_adelanto" {
+  const monto = Number(reservaEditar?.monto_adelanto || 0);
+  if (monto === 0) return "sin_adelanto";
+  const qr = Number(reservaEditar?.adelanto_qr || 0);
+  const ef = Number(reservaEditar?.adelanto_efectivo || 0);
+  if (qr > 0 && ef === 0) return "qr";
+  if (ef > 0 && qr === 0) return "efectivo";
+  return reservaEditar?.tipo_pago || "efectivo";
+}
+
 export function FormularioReserva({
   onBack,
   onCreated,
@@ -56,17 +68,44 @@ export function FormularioReserva({
       ? [String(reservaEditar.id_habitacion)]
       : ([] as string[]),
     monto_adelanto: Number(reservaEditar?.monto_adelanto || 0),
-    tipo_pago: (
-      Number(reservaEditar?.monto_adelanto || 0) === 0
-        ? "sin_adelanto"
-        : reservaEditar?.tipo_pago || "efectivo"
-    ) as "efectivo" | "qr" | "sin_adelanto",
+    tipo_pago: resolverTipoPagoInicial(reservaEditar),
   });
 
   const [arrivalDisplay, setArrivalDisplay] = useState(isoToDisplay(inicioInicial));
   const [departureDisplay, setDepartureDisplay] = useState(
     isoToDisplay(finInicial)
   );
+
+  useEffect(() => {
+    const inicio =
+      reservaEditar?.fecha_inicio?.slice(0, 10) ||
+      fechaInicial ||
+      new Date().toISOString().split("T")[0];
+    const fin = reservaEditar?.fecha_fin?.slice(0, 10) || sumarDiasIso(inicio, 1);
+
+    setFormData({
+      huesped_nombre: reservaEditar?.huesped_nombre || "",
+      huesped_telefono: reservaEditar?.huesped_telefono || "",
+      fecha_inicio: inicio,
+      fecha_fin: fin,
+      modo_hora: (reservaEditar?.hora_confirmada ? "known" : "unknown") as
+        | "unknown"
+        | "known",
+      hora_llegada: reservaEditar?.hora_llegada
+        ? String(reservaEditar.hora_llegada).slice(0, 5)
+        : "14:00",
+      nro_personas: reservaEditar?.nro_personas ?? 1,
+      observaciones: reservaEditar?.observaciones || "",
+      ids_habitaciones: reservaEditar?.id_habitacion
+        ? [String(reservaEditar.id_habitacion)]
+        : ([] as string[]),
+      monto_adelanto: Number(reservaEditar?.monto_adelanto || 0),
+      tipo_pago: resolverTipoPagoInicial(reservaEditar),
+    });
+    setArrivalDisplay(isoToDisplay(inicio));
+    setDepartureDisplay(isoToDisplay(fin));
+    setModoDistribucion("igual");
+  }, [reservaEditar, fechaInicial]);
 
   const setIdsHabitaciones = useCallback(
     (updater: (prev: string[]) => string[]) => {
