@@ -37,6 +37,9 @@ export function CheckOutModal({
   // Estado local para la justificación del descuento
   const [justificacionDescuento, setJustificacionDescuento] = useState("");
 
+  // Estado para evitar cierres accidentales al seleccionar/arrastrar texto
+  const [cerrarPorBackdrop, setCerrarPorBackdrop] = useState(false);
+
   const {
     registro,
     huespedesDetalle,
@@ -52,6 +55,8 @@ export function CheckOutModal({
     realizarSalidaTotal,
     registrarPagoParcial,
   } = useCheckOut(hab, onSuccess);
+
+  const ocupado = procesando || registrandoPago || cargandoRegistro;
 
   // Obtener el usuario autenticado actual desde Supabase
   useEffect(() => {
@@ -169,7 +174,7 @@ export function CheckOutModal({
     usuarioActual,
   ]);
 
-const cerrarReservaAlFinalizar = async () => {
+  const cerrarReservaAlFinalizar = async () => {
     const reservaId =
       registro?.id_reserva ||
       registro?.reserva_id ||
@@ -307,15 +312,40 @@ const cerrarReservaAlFinalizar = async () => {
     setRegistrandoPago(true);
     try {
       await registrarPagoParcial(pagoEfectivo, pagoQR);
-      // Opcional: limpiar montos ingresados tras éxito o dejarlos según prefieras
     } finally {
       setRegistrandoPago(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-      <div className="bg-white rounded-[32px] w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      onMouseDown={(e) => {
+        setCerrarPorBackdrop(
+          !ocupado &&
+            !abiertoCambio &&
+            !abiertoConfirmarSalida &&
+            e.target === e.currentTarget,
+        );
+      }}
+      onClick={(e) => {
+        if (
+          cerrarPorBackdrop &&
+          !ocupado &&
+          !abiertoCambio &&
+          !abiertoConfirmarSalida &&
+          e.target === e.currentTarget
+        ) {
+          handleVolver();
+        }
+        setCerrarPorBackdrop(false);
+      }}
+      className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4"
+    >
+      <div
+        onMouseDown={() => setCerrarPorBackdrop(false)}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-[32px] w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      >
         <div className="bg-red-600 p-6 text-white text-center shrink-0">
           <p className="text-[10px] font-black uppercase tracking-[0.2em] opacity-80">
             Gestión de Salida
@@ -573,8 +603,16 @@ const cerrarReservaAlFinalizar = async () => {
       )}
 
       {abiertoConfirmarSalida && (
-        <div className="fixed inset-0 bg-slate-900/50 z-[200] flex items-center justify-center p-4">
-          <div className="bg-white p-6 rounded-2xl shadow-xl max-w-sm w-full">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAbiertoConfirmarSalida(false);
+          }}
+          className="fixed inset-0 bg-slate-900/50 z-[200] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white p-6 rounded-2xl shadow-xl max-w-sm w-full"
+          >
             <h3 className="text-lg font-black text-slate-800 mb-2">
               ¿Finalizar estancia?
             </h3>
