@@ -30,7 +30,18 @@ function formatearFechaISO(year: number, monthIndex: number, day: number) {
   const d = String(day).padStart(2, "0");
   return `${year}-${m}-${d}`;
 }
-
+function formatearFechaHoraCorta(valor?: string | null): string {
+  if (!valor) return "—";
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return String(valor);
+  return fecha.toLocaleString("es-BO", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 function formatearFechaLegible(isoDate: string) {
   const [y, m, d] = isoDate.split("-").map(Number);
   if (!y || !m || !d) return isoDate;
@@ -653,167 +664,239 @@ export function VistaReservas({ reservas: reservasProp }: VistaReservasProps) {
         />
       )}
 
-      {/* Modal de Detalle de reserva */}
-      {det && (
+    {/* Modal de Detalle de reserva */}
+  {det && (() => {
+    const efectivoReserva = Number(det.adelanto_efectivo || 0);
+    const qrReserva = Number(det.adelanto_qr || 0);
+
+    const mostrarEfectivo =
+      efectivoReserva > 0 || qrReserva > 0
+        ? efectivoReserva
+        : Number(detEfectivo || 0);
+
+    const mostrarQr =
+      efectivoReserva > 0 || qrReserva > 0
+        ? qrReserva
+        : Number(detQr || 0);
+
+    return (
+      <div
+        className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+        onMouseDown={(e) => {
+          (e.currentTarget as any).__cerrarBackdrop = e.target === e.currentTarget;
+        }}
+        onClick={(e) => {
+          const puedeCerrar = Boolean((e.currentTarget as any).__cerrarBackdrop);
+          (e.currentTarget as any).__cerrarBackdrop = false;
+          if (puedeCerrar && e.target === e.currentTarget) {
+            setReservaDetalle(null);
+          }
+        }}
+      >
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setReservaDetalle(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Detalle de reserva"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-2xl bg-white rounded-[32px] border border-slate-200/80 shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Detalle de reserva"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
-          >
-            <div className="px-6 py-5 border-b border-slate-100 flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-xl font-black text-slate-800 tracking-tight">
+          {/* Header */}
+          <div className="bg-slate-950 px-6 py-5 text-white flex items-start justify-between gap-4 border-b border-slate-800 shrink-0">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-violet-400" />
+                <p className="text-[10px] font-bold text-violet-300 uppercase tracking-[0.28em]">
                   Detalle de reserva
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 mt-1">
+                <h2 className="text-2xl font-black italic tracking-tight">
+                  {detHab !== "—" ? `HABITACIÓN #${detHab}` : "RESERVA"}
                 </h2>
-                <p className="text-xs font-medium text-slate-400 mt-0.5">
-                  R-{String(det.id || "").slice(0, 8).toUpperCase() || "RESERVA"} ·{" "}
-                  <span className="capitalize">{det.estado || "Confirmada"}</span>
+                <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200">
+                  R-{String(det.id || "").slice(0, 8).toUpperCase() || "RESERVA"}
+                </span>
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border capitalize ${
+                    det.hora_confirmada
+                      ? "bg-emerald-500/15 border-emerald-400/30 text-emerald-200"
+                      : "bg-amber-500/15 border-amber-400/30 text-amber-200"
+                  }`}
+                >
+                  {det.estado || "Confirmada"}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setReservaDetalle(null)}
+              aria-label="Cerrar detalle"
+              className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white font-bold text-xl flex items-center justify-center transition-colors cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+
+          {/* Cuerpo */}
+          <div className="p-6 space-y-5 overflow-y-auto bg-slate-50/70">
+            {/* KPIs rápidos */}
+            <div className="grid grid-cols-3 gap-3">
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-3.5 shadow-xs">
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Estadía
+                </p>
+                <p className="text-lg font-black text-slate-900 mt-0.5 tabular-nums">
+                  {detNoches} {detNoches === 1 ? "noche" : "noches"}
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setReservaDetalle(null)}
-                aria-label="Cerrar detalle"
-                className="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-700 font-bold text-lg flex items-center justify-center transition-colors cursor-pointer"
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-3.5 shadow-xs">
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Precio estancia
+                </p>
+                <p className="text-lg font-black text-slate-900 mt-0.5 tabular-nums">
+                  Bs {Number(detPrecio || 0).toFixed(2)}
+                </p>
+              </div>
+
+              <div
+                className={`rounded-2xl p-3.5 border shadow-xs ${
+                  Number(detDeuda) > 0
+                    ? "bg-rose-50/80 border-rose-200"
+                    : "bg-emerald-50/80 border-emerald-200"
+                }`}
               >
-                ×
-              </button>
+                <p
+                  className={`text-[10px] font-black uppercase tracking-wider ${
+                    Number(detDeuda) > 0 ? "text-rose-600" : "text-emerald-700"
+                  }`}
+                >
+                  Saldo pendiente
+                </p>
+                <p
+                  className={`text-lg font-black mt-0.5 tabular-nums ${
+                    Number(detDeuda) > 0 ? "text-rose-700" : "text-emerald-700"
+                  }`}
+                >
+                  Bs {Number(detDeuda || 0).toFixed(2)}
+                </p>
+              </div>
             </div>
 
-            <div className="px-6 py-4 overflow-y-auto divide-y divide-slate-100 text-sm">
+            {/* Ficha detallada */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs px-5 py-1 divide-y divide-slate-100 text-sm">
               <div className="py-3 flex items-center justify-between gap-4">
                 <span className="text-slate-500">Huésped</span>
-                <span className="font-bold text-slate-800 text-right">
+                <span className="font-bold text-slate-900 text-right">
                   {det.huesped_nombre || det.cliente || "—"}
                 </span>
               </div>
 
               <div className="py-3 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Habitaciones</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {detHab !== "—" ? `#${detHab}` : "—"}
+                <span className="text-slate-500">Creada el</span>
+                <span className="font-semibold text-slate-700 text-right tabular-nums">
+                  {formatearFechaHoraCorta(
+                    det.created_at || det.fecha_creacion || det.creado_en,
+                  )}
                 </span>
               </div>
 
               <div className="py-3 flex items-center justify-between gap-4">
                 <span className="text-slate-500">Ingreso</span>
-                <span className="font-bold text-slate-800 text-right">
+                <span className="font-bold text-slate-900 text-right tabular-nums">
                   {detInicio}
                 </span>
               </div>
 
               <div className="py-3 flex items-center justify-between gap-4">
                 <span className="text-slate-500">Salida prevista</span>
-                <span className="font-bold text-slate-800 text-right">
+                <span className="font-bold text-slate-900 text-right tabular-nums">
                   {formatearFechaLegible(detFin)}
                 </span>
               </div>
 
               <div className="py-3 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Noches</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {detNoches}
-                </span>
-              </div>
-
-              <div className="py-3 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Recepcionista de ingreso</span>
-                <span className="font-bold text-slate-800 text-right">
-                  {det.nombre_encargado || det.responsable || "No registrado"}
-                </span>
-              </div>
-
-              <div className="py-3 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Pago en efectivo / QR</span>
-                <span className="font-bold text-slate-800 text-right">
-                  Bs {detEfectivo} / Bs {detQr}
-                </span>
-              </div>
-
-              <div className="py-3 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Precio de la estancia</span>
-                <span className="font-bold text-slate-800 text-right">
-                  Bs {detPrecio}
-                </span>
-              </div>
-
-              <div className="py-3 flex items-center justify-between gap-4">
-                <span className="text-slate-500">Deuda pendiente</span>
-                <span className="font-bold text-slate-800 text-right">
-                  Bs {detDeuda}
-                </span>
-              </div>
-
-              <div className="py-3 flex items-center justify-between gap-4">
                 <span className="text-slate-500">Hora de la reserva</span>
-                <span className="font-bold text-slate-800 text-right">
+                <span className="font-bold text-slate-900 text-right tabular-nums">
                   {det.hora_confirmada ? det.hora_llegada : "Sin confirmar"}
                 </span>
               </div>
 
               <div className="py-3 flex items-center justify-between gap-4">
                 <span className="text-slate-500">Personas</span>
-                <span className="font-bold text-slate-800 text-right">
+                <span className="font-bold text-slate-900 text-right tabular-nums">
                   {det.nro_personas ?? 1}
                 </span>
               </div>
 
-              {detVencida && (
-                <div className="pt-3">
-                  <p className="text-xs font-medium text-slate-400">
-                    Las fechas pendientes vencieron. Corrígelas antes del ingreso.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="px-6 py-4 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap bg-white">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setReservaDetalle(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
-                >
-                  Volver
-                </button>
-                <button
-                  type="button"
-                  onClick={() => abrirModalEditar(det)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
-                >
-                  Editar
-                </button>
-                {det.id && (
-                  <button
-                    type="button"
-                    onClick={() => cancelarReserva(det.id, false)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
-                  >
-                    Cancelar reserva
-                  </button>
-                )}
+              <div className="py-3 flex items-center justify-between gap-4">
+                <span className="text-slate-500">Recepcionista de ingreso</span>
+                <span className="font-bold text-slate-900 text-right">
+                  {det.nombre_encargado || det.responsable || "No registrado"}
+                </span>
               </div>
 
+              <div className="py-3 flex items-center justify-between gap-4">
+                <span className="text-slate-500">Pago en efectivo / QR</span>
+                <span className="font-bold text-slate-900 text-right tabular-nums">
+                  Bs {mostrarEfectivo} / Bs {mostrarQr}
+                </span>
+              </div>
+            </div>
+
+            {detVencida && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+                <p className="text-xs font-semibold text-amber-800">
+                  Las fechas pendientes vencieron. Corrígelas antes del ingreso.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap bg-white shrink-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setReservaDetalle(null)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer transition-colors"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                onClick={() => abrirModalEditar(det)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer transition-colors"
+              >
+                Editar
+              </button>
               {det.id && (
                 <button
                   type="button"
-                  onClick={() => cancelarReserva(det.id, true)}
-                  className="px-4 py-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-xs font-bold text-rose-500 cursor-pointer"
+                  onClick={() => cancelarReserva(det.id, false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer transition-colors"
                 >
-                  Anular ficha
+                  Cancelar reserva
                 </button>
               )}
             </div>
+
+            {det.id && (
+              <button
+                type="button"
+                onClick={() => cancelarReserva(det.id, true)}
+                className="px-4 py-2.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-xs font-bold text-rose-600 cursor-pointer transition-colors"
+              >
+                Anular ficha
+              </button>
+            )}
           </div>
         </div>
-      )}
+      </div>
+    );
+  })()}
     </div>
   );
 }
