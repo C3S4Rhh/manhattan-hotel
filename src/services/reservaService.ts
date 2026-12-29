@@ -33,7 +33,7 @@ export const registrarReservaConAdelanto = async (
 
   const notaRecepcion = datosReserva.observaciones ? ` | Nota: ${datosReserva.observaciones}` : '';
 
-  // 2. Insertar Reserva
+ // 2. Insertar Reserva
   const { data: reserva, error: resError } = await supabase
     .from('reservas')
     .insert([{
@@ -45,10 +45,13 @@ export const registrarReservaConAdelanto = async (
       fecha_inicio: datosReserva.fecha_inicio,
       fecha_fin: datosReserva.fecha_fin,
       hora_llegada: datosReserva.hora_llegada,
+      hora_confirmada: Boolean(datosReserva.hora_confirmada),
       nro_personas: datosReserva.nro_personas ?? 1,
       observaciones: datosReserva.observaciones ?? null,
       cantidad_dias: cantidadDias,
       monto_adelanto: adelantoLimpio,
+      adelanto_efectivo: tipoPago === 'efectivo' ? adelantoLimpio : 0,
+      adelanto_qr: tipoPago === 'qr' ? adelantoLimpio : 0,
       monto_total: montoTotalReserva,
       estado: 'confirmada'
     }])
