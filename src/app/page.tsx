@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useDashboard } from "@/hook/useDashboard";
 import { useListaHuespedes } from "@/hook/useListaHuespedes";
 import { useClientesGlobal } from "@/hook/useClientesGlobal";
@@ -82,7 +82,6 @@ export default function Home() {
   const [refresh, setRefresh] = useState(0);
   const {
     huespedes,
-    cargando,
     refrescar: refrescarHuespedes,
   } = useListaHuespedes();
   const { todosLosClientes, refrescar: refrescarClientes } =
@@ -90,7 +89,7 @@ export default function Home() {
 
   const [cajaAbierta, setCajaAbierta] = useState(false);
 
-  const verificarEstadoCaja = async () => {
+  const verificarEstadoCaja = useCallback(async () => {
     if (!usuarioActivo) {
       setCajaAbierta(false);
       return;
@@ -103,11 +102,32 @@ export default function Home() {
       .maybeSingle();
 
     setCajaAbierta(!!data);
-  };
+  }, [usuarioActivo]);
+
+  const refrescarHabitacionesTodo = useCallback(async () => {
+    setRefresh((k) => k + 1);
+    await Promise.all([
+      Promise.resolve(cargarHabitaciones()),
+      Promise.resolve(refrescarHuespedes()),
+      verificarEstadoCaja(),
+    ]);
+  }, [cargarHabitaciones, refrescarHuespedes, verificarEstadoCaja]);
 
   useEffect(() => {
     verificarEstadoCaja();
-  }, [usuarioActivo]);
+  }, [verificarEstadoCaja]);
+
+  // Refresca automáticamente al volver a la pestaña si estás en habitaciones
+  useEffect(() => {
+    const onFocus = () => {
+      if (!usuarioActivo) return;
+      if (vista === "habitaciones" || vista === "mapa") {
+        void refrescarHabitacionesTodo();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [usuarioActivo, vista, refrescarHabitacionesTodo]);
 
   if (loading) return <div className="bg-slate-900 min-h-screen" />;
   if (!usuarioActivo)
@@ -115,12 +135,15 @@ export default function Home() {
       <Login
         onLoginSuccess={(user) => {
           setUsuarioActivo(user);
-          verificarEstadoCaja();
+          void verificarEstadoCaja();
         }}
       />
     );
 
-  const volverHabitaciones = () => setVista("habitaciones");
+  const volverHabitaciones = () => {
+    setVista("habitaciones");
+    void refrescarHabitacionesTodo();
+  };
 
   const estadoHabSel = String(
     habSeleccionada?.estado_actual || "",
@@ -148,13 +171,18 @@ export default function Home() {
           }
           setVista(v);
         }}
+        onHabitacionesClick={() => {
+          setVerHuespedes(false);
+          setSoloOcupadas(false);
+          void refrescarHabitacionesTodo();
+        }}
         onEgresosClick={() => setVista("egresos")}
         onCajaClick={() => setVista("admin_caja")}
         onDatosClick={() => setVista("datos")}
         onHistorialClick={() => setVista("historial")}
         onCajaChicaClick={() => setVista("cajachica")}
         onReservasClick={() => setVista("reservas")}
-        onCajaChange={() => verificarEstadoCaja()}
+        onCajaChange={() => void verificarEstadoCaja()}
       />
 
       <div className="p-4 sm:p-8">
@@ -173,6 +201,7 @@ export default function Home() {
         {/* 1. VISTA HABITACIONES (y alias "mapa") */}
         {(vista === "habitaciones" || vista === "mapa") && (
           <VistaHabitaciones
+            key={`habitaciones-${refresh}`}
             habitacionesFiltradas={habitacionesFiltradas}
             clientes={todosLosClientes}
             usuarioNombre={usuarioActivo.nombre}
@@ -210,7 +239,7 @@ export default function Home() {
           <div className="space-y-4">
             <DirectorioHabitaciones
               habitaciones={habitaciones}
-              onUpdate={() => cargarHabitaciones()}
+              onUpdate={() => void refrescarHabitacionesTodo()}
             />
           </div>
         )}
@@ -241,7 +270,6 @@ export default function Home() {
               onClose={volverHabitaciones}
               onSuccess={() => {
                 volverHabitaciones();
-                cargarHabitaciones();
               }}
               onIrACheckout={() => {
                 setMostrarModalOut(true);
@@ -333,7 +361,7 @@ export default function Home() {
             <GestionCaja
               usuario={usuarioActivo}
               onClose={volverHabitaciones}
-              onCajaChange={() => verificarEstadoCaja()}
+              onCajaChange={() => void verificarEstadoCaja()}
               onVerPlanilla={() => setVista("admin_caja")}
             />
           </div>
@@ -415,9 +443,8 @@ export default function Home() {
           onClose={() => setMostrarModalIn(false)}
           onSuccess={() => {
             setMostrarModalIn(false);
-            cargarHabitaciones();
+            void refrescarHabitacionesTodo();
             refrescarClientes();
-            refrescarHuespedes();
           }}
         />
       )}
@@ -429,8 +456,7 @@ export default function Home() {
             onClose={() => setMostrarModalOut(false)}
             onSuccess={() => {
               setMostrarModalOut(false);
-              cargarHabitaciones();
-              refrescarHuespedes();
+              void refrescarHabitacionesTodo();
             }}
             onVerEstado={() => {
               setMostrarModalOut(false);
@@ -447,8 +473,7 @@ export default function Home() {
             onClose={() => setMostrarModalOut(false)}
             onSuccess={() => {
               setMostrarModalOut(false);
-              cargarHabitaciones();
-              refrescarHuespedes();
+              void refrescarHabitacionesTodo();
             }}
             onVerEstado={() => {
               setMostrarModalOut(false);
