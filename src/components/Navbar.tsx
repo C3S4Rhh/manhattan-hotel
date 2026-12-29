@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 interface Props {
   usuario: any;
   setVista: (vista: any) => void;
+  onHabitacionesClick?: () => void | Promise<void>;
   onCajaClick?: () => void;
   onDatosClick?: () => void;
   onHistorialClick?: () => void;
@@ -65,6 +66,7 @@ function CambiarPasswordModal({ onClose }: { onClose: () => void }) {
 export function Navbar({
   usuario,
   setVista,
+  onHabitacionesClick,
   onCajaClick,
   onCajaChicaClick,
   onReservasClick,
@@ -102,6 +104,7 @@ export function Navbar({
       <button
         onClick={() => {
           setVista("habitaciones");
+          void onHabitacionesClick?.();
           setIsOpen(false);
         }}
         className="bg-teal-500/10 hover:bg-teal-600 text-teal-400 hover:text-white px-3 py-2 rounded-xl text-[10px] font-black transition-all border border-teal-500/20 uppercase tracking-wider whitespace-nowrap"
@@ -119,7 +122,7 @@ export function Navbar({
           📊 Finanzas
         </button>
       )}
-   
+
       {esAutorizado && (
         <button
           onClick={() => {
