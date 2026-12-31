@@ -79,7 +79,6 @@ export default function Home() {
     }
   });
 
-  const [refresh, setRefresh] = useState(0);
   const {
     huespedes,
     refrescar: refrescarHuespedes,
@@ -105,7 +104,6 @@ export default function Home() {
   }, [usuarioActivo]);
 
   const refrescarHabitacionesTodo = useCallback(async () => {
-    setRefresh((k) => k + 1);
     await Promise.all([
       Promise.resolve(cargarHabitaciones()),
       Promise.resolve(refrescarHuespedes()),
@@ -114,7 +112,7 @@ export default function Home() {
   }, [cargarHabitaciones, refrescarHuespedes, verificarEstadoCaja]);
 
   useEffect(() => {
-    verificarEstadoCaja();
+    void verificarEstadoCaja();
   }, [verificarEstadoCaja]);
 
   // Refresca automáticamente al volver a la pestaña si estás en habitaciones
@@ -145,14 +143,10 @@ export default function Home() {
     void refrescarHabitacionesTodo();
   };
 
-  const estadoHabSel = String(
-    habSeleccionada?.estado_actual || "",
-  )
+  const estadoHabSel = String(habSeleccionada?.estado_actual || "")
     .trim()
     .toLowerCase();
-  const limpiezaHabSel = String(
-    habSeleccionada?.estado_limpieza || "",
-  )
+  const limpiezaHabSel = String(habSeleccionada?.estado_limpieza || "")
     .trim()
     .toLowerCase();
   const esGestionSinCheckIn =
@@ -201,10 +195,10 @@ export default function Home() {
         {/* 1. VISTA HABITACIONES (y alias "mapa") */}
         {(vista === "habitaciones" || vista === "mapa") && (
           <VistaHabitaciones
-            key={`habitaciones-${refresh}`}
             habitacionesFiltradas={habitacionesFiltradas}
             clientes={todosLosClientes}
             usuarioNombre={usuarioActivo.nombre}
+            
             cantidadHuespedes={huespedes.length}
             cajaAbierta={cajaAbierta}
             verHuespedes={verHuespedes}
