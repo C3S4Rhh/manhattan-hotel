@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { DetalleReservaModal } from "./DetalleReservaModal";
 
 interface HabitacionReservaFooterProps {
@@ -43,6 +45,45 @@ export function HabitacionReservaFooter({
   onCancelarReserva,
   onRegistrarIngreso,
 }: HabitacionReservaFooterProps) {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const modalNode =
+    mounted && modalReservaAbierto && reservaProxima
+      ? createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[300]"
+          >
+            <DetalleReservaModal
+              reserva={reservaProxima}
+              habNumero={hab?.numero}
+              nochesReserva={nochesReserva}
+              precioEstanciaReserva={precioEstanciaReserva}
+              pagoEfectivoReserva={pagoEfectivoReserva}
+              pagoQrReserva={pagoQrReserva}
+              deudaPendienteReserva={deudaPendienteReserva}
+              procesandoAccion={procesandoAccion}
+              onClose={onCerrarModal}
+              onEditar={() => {
+                onCerrarModal();
+                if (onEditarReserva) {
+                  onEditarReserva(reservaProxima, hab);
+                } else if (onVerReservaCompleta) {
+                  onVerReservaCompleta(reservaProxima, hab);
+                }
+              }}
+              onCancelar={onCancelarReserva}
+              onRegistrarIngreso={onRegistrarIngreso}
+            />
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <>
       <button
@@ -65,29 +106,7 @@ export function HabitacionReservaFooter({
         </span>
       </button>
 
-      {modalReservaAbierto && (
-        <DetalleReservaModal
-          reserva={reservaProxima}
-          habNumero={hab?.numero}
-          nochesReserva={nochesReserva}
-          precioEstanciaReserva={precioEstanciaReserva}
-          pagoEfectivoReserva={pagoEfectivoReserva}
-          pagoQrReserva={pagoQrReserva}
-          deudaPendienteReserva={deudaPendienteReserva}
-          procesandoAccion={procesandoAccion}
-          onClose={onCerrarModal}
-          onEditar={() => {
-            onCerrarModal();
-            if (onEditarReserva) {
-              onEditarReserva(reservaProxima, hab);
-            } else if (onVerReservaCompleta) {
-              onVerReservaCompleta(reservaProxima, hab);
-            }
-          }}
-          onCancelar={onCancelarReserva}
-          onRegistrarIngreso={onRegistrarIngreso}
-        />
-      )}
+      {modalNode}
     </>
   );
 }
