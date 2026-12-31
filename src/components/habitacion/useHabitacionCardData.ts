@@ -11,7 +11,7 @@ import {
   ESTADOS_RESERVA_CERRADOS,
   ESTADOS_SIN_CHECKIN,
   calcularSaldoCheckOut,
-  diferenciaDiasIso,
+  diferenciaDiasIso, 
   isoToDisplay,
   normalizarRef,
 } from "./habitacionCard.config";
@@ -176,7 +176,16 @@ export function useHabitacionCardData({
 
     const actualizarReserva = (res: any | null) => {
       if (!activo) return;
-      setReservaProxima(res);
+      setReservaProxima((prev: any | null) => {
+        const prevKey = prev
+          ? `${prev.id}-${prev.estado}-${prev.fecha_inicio}-${prev.fecha_fin}`
+          : null;
+        const nextKey = res
+          ? `${res.id}-${res.estado}-${res.fecha_inicio}-${res.fecha_fin}`
+          : null;
+        if (prevKey === nextKey) return prev;
+        return res;
+      });
       onReservaDetectadaRef.current?.(res);
     };
 
