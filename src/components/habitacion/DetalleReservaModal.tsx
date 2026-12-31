@@ -104,7 +104,7 @@ export function DetalleReservaModal({
         }
         setCerrarPorBackdrop(false);
       }}
-      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-[300] bg-slate-950/65 backdrop-blur-md flex items-center justify-center p-4"
     >
       <div
         role="dialog"
