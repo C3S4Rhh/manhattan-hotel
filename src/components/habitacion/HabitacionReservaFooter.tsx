@@ -54,32 +54,27 @@ export function HabitacionReservaFooter({
   const modalNode =
     mounted && modalReservaAbierto && reservaProxima
       ? createPortal(
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="fixed inset-0 z-[300]"
-          >
-            <DetalleReservaModal
-              reserva={reservaProxima}
-              habNumero={hab?.numero}
-              nochesReserva={nochesReserva}
-              precioEstanciaReserva={precioEstanciaReserva}
-              pagoEfectivoReserva={pagoEfectivoReserva}
-              pagoQrReserva={pagoQrReserva}
-              deudaPendienteReserva={deudaPendienteReserva}
-              procesandoAccion={procesandoAccion}
-              onClose={onCerrarModal}
-              onEditar={() => {
-                onCerrarModal();
-                if (onEditarReserva) {
-                  onEditarReserva(reservaProxima, hab);
-                } else if (onVerReservaCompleta) {
-                  onVerReservaCompleta(reservaProxima, hab);
-                }
-              }}
-              onCancelar={onCancelarReserva}
-              onRegistrarIngreso={onRegistrarIngreso}
-            />
-          </div>,
+          <DetalleReservaModal
+            reserva={reservaProxima}
+            habNumero={hab?.numero}
+            nochesReserva={nochesReserva}
+            precioEstanciaReserva={precioEstanciaReserva}
+            pagoEfectivoReserva={pagoEfectivoReserva}
+            pagoQrReserva={pagoQrReserva}
+            deudaPendienteReserva={deudaPendienteReserva}
+            procesandoAccion={procesandoAccion}
+            onClose={onCerrarModal}
+            onEditar={() => {
+              onCerrarModal();
+              if (onEditarReserva) {
+                onEditarReserva(reservaProxima, hab);
+              } else if (onVerReservaCompleta) {
+                onVerReservaCompleta(reservaProxima, hab);
+              }
+            }}
+            onCancelar={onCancelarReserva}
+            onRegistrarIngreso={onRegistrarIngreso}
+          />,
           document.body
         )
       : null;
